@@ -16,6 +16,7 @@ class MarketConfig:
     max_chart_phrases_to_suggest: int | None = None
     max_serp_candidates: int | None = None
     max_trends_candidates: int | None = None
+    ecpm_tier: str = ""  # T1 | T2 | T3 (auto-inferred if omitted)
 
 
 @dataclass
@@ -85,6 +86,11 @@ class AppDetailRecord:
     summary: str
     updated_ts: int | None
     fetched_at: str
+    contains_ads: bool | None = None
+    offers_iap: bool | None = None
+    iap_price_range: str = ""
+    is_free: bool | None = None
+    reviews_count: int | None = None
 
 
 @dataclass
@@ -96,7 +102,9 @@ class TrendsRecord:
     latest_value: int | None
     peak_value: int | None
     series: list[dict[str, Any]] = field(default_factory=list)
-    status: str = "ok"  # ok | empty | unavailable
+    status: str = "ok"  # ok | sparse | empty | unavailable
+    active_days_7d: int = 0
+    active_days_total: int = 0
 
 
 @dataclass
@@ -111,6 +119,9 @@ class KeywordCandidate:
     seen_days_7d: int = 0
     chart_apps: list[dict[str, Any]] = field(default_factory=list)
     pre_score: float = 0.0
+    is_exploratory_new: bool = False
+    comparable_seed_count: int = 0
+    cluster_variants: list[str] = field(default_factory=list)
 
 
 @dataclass
@@ -148,3 +159,4 @@ class RunSummary:
     scored_opportunities_count: int
     report_path: str
     global_summary_path: str | None = None
+    dashboard_path: str | None = None

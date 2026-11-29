@@ -7,15 +7,20 @@ on:
   workflow_dispatch:
     inputs:
       markets:
-        description: "Optional comma-separated countries (e.g. us,de,br). Leave empty for all 10 markets."
+        description: "Optional comma-separated countries (e.g. us,vn,th,br). Leave empty for all 24 markets."
         required: false
         default: ""
       region:
-        description: "Optional region filter (na, eu, latam, sea_mena). Leave empty for all."
+        description: "Optional region filter (na, eu, sea, latam, mena, south_asia). Leave empty for all."
         required: false
         default: ""
       skip_trends:
         description: "Skip Google Trends validation for faster run"
+        required: false
+        type: boolean
+        default: false
+      skip_push:
+        description: "Skip DingTalk push for this manual run"
         required: false
         type: boolean
         default: false
@@ -28,9 +33,45 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  radar-scan:
+  plan:
+    runs-on: ubuntu-latest
+    outputs:
+      shards: ${{ steps.set-shards.outputs.shards }}
+    steps:
+      - name: Build execution shard plan
+        id: set-shards
+        env:
+          INPUT_MARKETS: ${{ inputs.markets }}
+          INPUT_REGION: ${{ inputs.region }}
+        run: |
+          python3 - <<'PY'
+          import json, os
+
+          markets = (os.environ.get("INPUT_MARKETS") or "").strip()
+          region = (os.environ.get("INPUT_REGION") or "").strip()
+
+          if markets or region:
+              shards = [{"name": "custom", "region": region, "markets": markets}]
+          else:
+              shards = [
+                  {"name": "na-eu", "region": "na,eu", "markets": ""},
+                  {"name": "sea-sa", "region": "sea,south_asia", "markets": ""},
+                  {"name": "latam-mena", "region": "latam,mena", "markets": ""},
+              ]
+
+          with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as fh:
+              fh.write(f"shards={json.dumps(shards)}\n")
+          print("Planned shards:", json.dumps(shards, ensure_ascii=False))
+          PY
+
+  shard-scan:
+    needs: plan
     runs-on: ubuntu-latest
     timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: ${{ fromJson(needs.plan.outputs.shards) }}
 
     steps:
       - name: Checkout code (main)
@@ -47,7 +88,7 @@ jobs:
 
       - name: Restore historical SQLite DB from data branch
         run: |
-          mkdir -p data/reports
+          mkdir -p data/reports/daily
           if git ls-remote --exit-code --heads origin data >/dev/null 2>&1; then
             git fetch origin data --depth=1
             git show origin/data:data/radar.db > data/radar.db || true
@@ -56,30 +97,113 @@ jobs:
             echo "No existing data branch found; starting fresh baseline DB."
           fi
 
-      - name: Run daily Google Play keyword scan
+      - name: Run shard Google Play scan (${{ matrix.shard.name }})
+        env:
+          TZ: Asia/Shanghai
+          SHARD_REGION: ${{ matrix.shard.region }}
+          SHARD_MARKETS: ${{ matrix.shard.markets }}
+          SKIP_TRENDS: ${{ inputs.skip_trends }}
+        run: |
+          ARGS="--no-push --shard-only"
+          if [ -n "$SHARD_MARKETS" ]; then
+            ARGS="$ARGS --market $SHARD_MARKETS"
+          fi
+          if [ -n "$SHARD_REGION" ]; then
+            ARGS="$ARGS --region $SHARD_REGION"
+          fi
+          if [ "$SKIP_TRENDS" = "true" ]; then
+            ARGS="$ARGS --no-trends"
+          fi
+          echo "Running shard [${{ matrix.shard.name }}]: gplay-radar run daily $ARGS"
+          gplay-radar run daily $ARGS
+
+      - name: Checkpoint shard SQLite WAL
+        run: |
+          if [ -f data/radar.db ]; then
+            python -c "import sqlite3; c=sqlite3.connect('data/radar.db'); c.execute('PRAGMA wal_checkpoint(TRUNCATE);'); c.close()"
+            rm -f data/radar.db-wal data/radar.db-shm
+          fi
+
+      - name: Upload shard DB and single-country daily reports
+        uses: actions/upload-artifact@v4
+        with:
+          name: shard-${{ matrix.shard.name }}
+          path: |
+            data/radar.db
+            data/reports/daily/
+          retention-days: 3
+
+  publish:
+    needs: shard-scan
+    if: always() && (needs.shard-scan.result == 'success' || needs.shard-scan.result == 'failure')
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    steps:
+      - name: Checkout code (main)
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: "pip"
+
+      - name: Install gplay-keyword-radar
+        run: pip install -e .
+
+      - name: Restore baseline SQLite DB from data branch
+        run: |
+          mkdir -p data/reports/daily data/reports/weekly data/reports/dashboard
+          if git ls-remote --exit-code --heads origin data >/dev/null 2>&1; then
+            git fetch origin data --depth=1
+            git show origin/data:data/radar.db > data/radar.db || true
+          fi
+
+      - name: Download all completed shard artifacts
+        uses: actions/download-artifact@v4
+        with:
+          pattern: shard-*
+          path: .shards
+
+      - name: Merge shard SQLite databases & single-country daily reports
+        run: |
+          mapfile -t SHARD_DBS < <(find .shards -type f -name 'radar.db' | sort)
+          if [ ${#SHARD_DBS[@]} -eq 0 ]; then
+            echo "ERROR: No shard SQLite databases were produced."
+            exit 1
+          fi
+          echo "Merging ${#SHARD_DBS[@]} shard DB(s): ${SHARD_DBS[*]}"
+          gplay-radar merge-db --target data/radar.db "${SHARD_DBS[@]}"
+
+          find .shards -type f -path '*/daily/*.md' -exec cp -f {} data/reports/daily/ \;
+
+      - name: Publish Global Summary, Interactive Dashboard & Consolidated DingTalk Brief
         env:
           TZ: Asia/Shanghai
           DINGTALK_WEBHOOK_URL: ${{ secrets.DINGTALK_WEBHOOK_URL }}
           DINGTALK_SECRET: ${{ secrets.DINGTALK_SECRET }}
+          DASHBOARD_PUBLIC_URL: ${{ vars.DASHBOARD_PUBLIC_URL }}
+          SKIP_PUSH: ${{ inputs.skip_push }}
+          INPUT_MARKETS: ${{ inputs.markets }}
+          INPUT_REGION: ${{ inputs.region }}
         run: |
-          ARGS=""
-          if [ -n "${{ inputs.markets }}" ]; then
-            ARGS="$ARGS --market ${{ inputs.markets }}"
-          fi
-          if [ -n "${{ inputs.region }}" ]; then
-            ARGS="$ARGS --region ${{ inputs.region }}"
-          fi
-          if [ "${{ inputs.skip_trends }}" = "true" ]; then
-            ARGS="$ARGS --no-trends"
-          fi
-          echo "Running: gplay-radar run daily $ARGS"
-          gplay-radar run daily $ARGS
-
-          # Generate 7-day rolling weekly report every Monday (or when manually dispatched)
+          PUB_ARGS=""
           DOW=$(date +%u)
           if [ "$DOW" = "1" ] || [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
-            gplay-radar run weekly $ARGS || true
+            PUB_ARGS="$PUB_ARGS --weekly"
           fi
+          if [ -n "$INPUT_MARKETS" ]; then
+            PUB_ARGS="$PUB_ARGS --market $INPUT_MARKETS"
+          fi
+          if [ -n "$INPUT_REGION" ]; then
+            PUB_ARGS="$PUB_ARGS --region $INPUT_REGION"
+          fi
+          if [ "$SKIP_PUSH" = "true" ]; then
+            PUB_ARGS="$PUB_ARGS --no-push"
+          fi
+          echo "Running: gplay-radar run publish $PUB_ARGS"
+          gplay-radar run publish $PUB_ARGS
 
       - name: Compact SQLite DB
         run: |
@@ -112,7 +236,7 @@ jobs:
             fi
           } >> "$GITHUB_STEP_SUMMARY"
 
-      - name: Persist SQLite snapshot & Markdown reports to data branch
+      - name: Persist SQLite, Dashboard & Markdown reports to data branch (auto-updates GitHub Pages)
         env:
           TZ: Asia/Shanghai
         run: |
@@ -132,16 +256,47 @@ jobs:
           cp -f data/radar.db "$WORKTREE_DIR/data/radar.db"
           cp -rf data/reports/* "$WORKTREE_DIR/data/reports/" 2>/dev/null || true
 
+          # Keep latest index.html + rolling 14 days of dated HTML snapshots to prevent repo bloat
+          python3 - "$WORKTREE_DIR/data/reports/dashboard" "$TODAY" <<'PY'
+          import re, sys
+          from datetime import date, timedelta
+          from pathlib import Path
+          dash_dir = Path(sys.argv[1])
+          if dash_dir.exists():
+              cutoff = date.fromisoformat(sys.argv[2]) - timedelta(days=13)
+              for p in dash_dir.glob("*.html"):
+                  m = re.fullmatch(r"(\d{4}-\d{2}-\d{2})\.html", p.name)
+                  if m and date.fromisoformat(m.group(1)) < cutoff:
+                      p.unlink(missing_ok=True)
+          PY
+
+          # Enable zero-config GitHub Pages root entry pointing directly to today's interactive dashboard
+          touch "$WORKTREE_DIR/.nojekyll"
+          cat > "$WORKTREE_DIR/index.html" <<'HTML'
+          <!DOCTYPE html>
+          <html lang="zh-CN">
+          <head>
+            <meta charset="UTF-8" />
+            <meta http-equiv="refresh" content="0; url=data/reports/dashboard/index.html" />
+            <title>Google Play 选品决策看板</title>
+          </head>
+          <body>
+            <p>正在进入今日选品决策看板… <a href="data/reports/dashboard/index.html">点击立即打开</a></p>
+          </body>
+          </html>
+          HTML
+
           cd "$WORKTREE_DIR"
-          git add -f data/radar.db data/reports
+          git add -A data/reports/dashboard
+          git add -f .nojekyll index.html data/radar.db data/reports
           if ! git diff --cached --quiet; then
-            git commit -m "data: daily snapshot and reports for ${TODAY}"
+            git commit -m "data: daily 24-market snapshot, dashboard & reports for ${TODAY}"
             git push origin HEAD:refs/heads/data
           else
             echo "No data changes to push."
           fi
 
-      - name: Upload Markdown reports artifact
+      - name: Upload consolidated reports & HTML dashboard artifact
         uses: actions/upload-artifact@v4
         with:
           name: gplay-radar-reports-${{ github.run_number }}

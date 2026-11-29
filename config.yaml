@@ -1,5 +1,5 @@
 # Google Play Keyword Radar Configuration
-# Multi-market consumer app opportunity discovery (US + EU + LATAM + SEA & MENA)
+# Multi-market consumer app opportunity discovery (24 markets across 6 regions: NA / EU / SEA / LATAM / MENA / South Asia)
 
 storage:
   db_path: "data/radar.db"
@@ -10,110 +10,269 @@ network:
   # Leave empty to automatically inherit system HTTP_PROXY / HTTPS_PROXY env vars
   proxy: ""
   timeout_seconds: 20
-  min_delay_seconds: 0.6
-  max_delay_seconds: 1.5
+  # Per-host pacing: Google Play RPC/HTML is faster; Trends keeps gentler delay to avoid 429
+  min_delay_seconds: 0.35
+  max_delay_seconds: 0.85
+  trends_min_delay_seconds: 1.0
+  trends_max_delay_seconds: 2.0
   max_retries: 3
-  # Sized to cover all 10 markets in one sweep with global AppDetail caching
-  daily_request_budget: 2500
+  # Sized to cover a full 24-market sweep or any parallel regional CI shard cleanly
+  daily_request_budget: 6000
 
-# Tiered market list:
+# Tiered market list (24 countries across 6 regions):
 # - deep: full a-z seed expansion + Top 35 SERP + Top 20 Trends
-# - radar: category charts + localized core seeds + dark-horse 2-hop + Top 15 SERP + Top 10 Trends
-# Use `--market de` or `--region eu|latam|sea_mena|na` to run subsets anytime.
+# - radar: core regional hub — category charts + localized seeds + dark-horse 2-hop + Top 12 SERP + Top 8 Trends
+# - pulse: high-growth emerging/expansion market — category charts + localized seeds + Top 10 SERP + Top 6 Trends
+# - ecpm_tier: T1 (high eCPM US/EU/SG/AE) | T2 (mid eCPM LATAM/MENA/TH/MY/PL/TR) | T3 (volume low CPI SEA/LATAM/EG/MA/South Asia)
+# Use `--market de,vn,th` or `--region na|eu|sea|latam|mena|south_asia` to run subsets anytime.
 markets:
-  # North America (Deep)
+  # 1. North America (NA)
   - country: "us"
     lang: "en"
     label: "US (English)"
     region: "na"
     tier: "deep"
+    ecpm_tier: "T1"
 
-  # Tier-1 Non-English Europe (EU)
+  # 2. Europe (EU — Tier-1 Non-English + Poland growth hub)
   - country: "de"
     lang: "de"
     label: "Germany (Deutsch)"
     region: "eu"
     tier: "radar"
+    ecpm_tier: "T1"
     expand_az: false
-    max_chart_phrases_to_suggest: 12
-    max_serp_candidates: 15
-    max_trends_candidates: 10
+    max_chart_phrases_to_suggest: 10
+    max_serp_candidates: 12
+    max_trends_candidates: 8
   - country: "fr"
     lang: "fr"
     label: "France (Français)"
     region: "eu"
     tier: "radar"
+    ecpm_tier: "T1"
     expand_az: false
-    max_chart_phrases_to_suggest: 12
-    max_serp_candidates: 15
-    max_trends_candidates: 10
+    max_chart_phrases_to_suggest: 10
+    max_serp_candidates: 12
+    max_trends_candidates: 8
   - country: "es"
     lang: "es"
     label: "Spain (Español)"
     region: "eu"
     tier: "radar"
+    ecpm_tier: "T1"
     expand_az: false
-    max_chart_phrases_to_suggest: 12
-    max_serp_candidates: 15
-    max_trends_candidates: 10
+    max_chart_phrases_to_suggest: 10
+    max_serp_candidates: 12
+    max_trends_candidates: 8
+  - country: "pl"
+    lang: "pl"
+    label: "Poland (Polski)"
+    region: "eu"
+    tier: "pulse"
+    ecpm_tier: "T2"
+    expand_az: false
+    max_chart_phrases_to_suggest: 8
+    max_serp_candidates: 10
+    max_trends_candidates: 6
 
-  # High-Volume Latin America (LATAM)
+  # 3. Southeast Asia (SEA — Core growth & low-CPI ad volume + SG/TH/MY eCPM gradient)
+  - country: "id"
+    lang: "id"
+    label: "Indonesia (Bahasa)"
+    region: "sea"
+    tier: "radar"
+    ecpm_tier: "T3"
+    expand_az: false
+    max_chart_phrases_to_suggest: 10
+    max_serp_candidates: 12
+    max_trends_candidates: 8
+  - country: "vn"
+    lang: "vi"
+    label: "Vietnam (Tiếng Việt)"
+    region: "sea"
+    tier: "radar"
+    ecpm_tier: "T3"
+    expand_az: false
+    max_chart_phrases_to_suggest: 10
+    max_serp_candidates: 12
+    max_trends_candidates: 8
+  - country: "th"
+    lang: "th"
+    label: "Thailand (ไทย)"
+    region: "sea"
+    tier: "radar"
+    ecpm_tier: "T2"
+    expand_az: false
+    max_chart_phrases_to_suggest: 10
+    max_serp_candidates: 12
+    max_trends_candidates: 8
+  - country: "ph"
+    lang: "en"
+    label: "Philippines (English)"
+    region: "sea"
+    tier: "pulse"
+    ecpm_tier: "T3"
+    expand_az: false
+    max_chart_phrases_to_suggest: 8
+    max_serp_candidates: 10
+    max_trends_candidates: 6
+  - country: "my"
+    lang: "en"
+    label: "Malaysia (English)"
+    region: "sea"
+    tier: "pulse"
+    ecpm_tier: "T2"
+    expand_az: false
+    max_chart_phrases_to_suggest: 8
+    max_serp_candidates: 10
+    max_trends_candidates: 6
+  - country: "sg"
+    lang: "en"
+    label: "Singapore (English)"
+    region: "sea"
+    tier: "pulse"
+    ecpm_tier: "T1"
+    expand_az: false
+    max_chart_phrases_to_suggest: 8
+    max_serp_candidates: 10
+    max_trends_candidates: 6
+
+  # 4. Latin America (LATAM — High-volume Android ad + hybrid markets)
   - country: "br"
     lang: "pt"
     label: "Brazil (Português)"
     region: "latam"
     tier: "radar"
+    ecpm_tier: "T2"
     expand_az: false
-    max_chart_phrases_to_suggest: 12
-    max_serp_candidates: 15
-    max_trends_candidates: 10
+    max_chart_phrases_to_suggest: 10
+    max_serp_candidates: 12
+    max_trends_candidates: 8
   - country: "mx"
     lang: "es"
     label: "Mexico (Español)"
     region: "latam"
     tier: "radar"
+    ecpm_tier: "T2"
     expand_az: false
-    max_chart_phrases_to_suggest: 12
-    max_serp_candidates: 15
-    max_trends_candidates: 10
+    max_chart_phrases_to_suggest: 10
+    max_serp_candidates: 12
+    max_trends_candidates: 8
+  - country: "co"
+    lang: "es"
+    label: "Colombia (Español)"
+    region: "latam"
+    tier: "pulse"
+    ecpm_tier: "T3"
+    expand_az: false
+    max_chart_phrases_to_suggest: 8
+    max_serp_candidates: 10
+    max_trends_candidates: 6
+  - country: "ar"
+    lang: "es"
+    label: "Argentina (Español)"
+    region: "latam"
+    tier: "pulse"
+    ecpm_tier: "T3"
+    expand_az: false
+    max_chart_phrases_to_suggest: 8
+    max_serp_candidates: 10
+    max_trends_candidates: 6
+  - country: "cl"
+    lang: "es"
+    label: "Chile (Español)"
+    region: "latam"
+    tier: "pulse"
+    ecpm_tier: "T2"
+    expand_az: false
+    max_chart_phrases_to_suggest: 8
+    max_serp_candidates: 10
+    max_trends_candidates: 6
+  - country: "pe"
+    lang: "es"
+    label: "Peru (Español)"
+    region: "latam"
+    tier: "pulse"
+    ecpm_tier: "T3"
+    expand_az: false
+    max_chart_phrases_to_suggest: 8
+    max_serp_candidates: 10
+    max_trends_candidates: 6
 
-  # Southeast Asia & Middle East (SEA & MENA)
-  - country: "id"
-    lang: "id"
-    label: "Indonesia (Bahasa)"
-    region: "sea_mena"
-    tier: "radar"
-    expand_az: false
-    max_chart_phrases_to_suggest: 12
-    max_serp_candidates: 15
-    max_trends_candidates: 10
-  - country: "in"
-    lang: "en"
-    label: "India (English)"
-    region: "sea_mena"
-    tier: "radar"
-    expand_az: false
-    max_chart_phrases_to_suggest: 12
-    max_serp_candidates: 15
-    max_trends_candidates: 10
+  # 5. Middle East, North Africa & Turkey (MENA)
   - country: "sa"
     lang: "ar"
     label: "Saudi Arabia (العربية)"
-    region: "sea_mena"
+    region: "mena"
     tier: "radar"
+    ecpm_tier: "T2"
     expand_az: false
-    max_chart_phrases_to_suggest: 12
-    max_serp_candidates: 15
-    max_trends_candidates: 10
+    max_chart_phrases_to_suggest: 10
+    max_serp_candidates: 12
+    max_trends_candidates: 8
+  - country: "ae"
+    lang: "ar"
+    label: "UAE (العربية)"
+    region: "mena"
+    tier: "radar"
+    ecpm_tier: "T1"
+    expand_az: false
+    max_chart_phrases_to_suggest: 10
+    max_serp_candidates: 12
+    max_trends_candidates: 8
+  - country: "eg"
+    lang: "ar"
+    label: "Egypt (العربية)"
+    region: "mena"
+    tier: "pulse"
+    ecpm_tier: "T3"
+    expand_az: false
+    max_chart_phrases_to_suggest: 8
+    max_serp_candidates: 10
+    max_trends_candidates: 6
+  - country: "ma"
+    lang: "ar"
+    label: "Morocco (العربية)"
+    region: "mena"
+    tier: "pulse"
+    ecpm_tier: "T3"
+    expand_az: false
+    max_chart_phrases_to_suggest: 8
+    max_serp_candidates: 10
+    max_trends_candidates: 6
   - country: "tr"
     lang: "tr"
     label: "Turkey (Türkçe)"
-    region: "sea_mena"
+    region: "mena"
     tier: "radar"
+    ecpm_tier: "T2"
     expand_az: false
-    max_chart_phrases_to_suggest: 12
-    max_serp_candidates: 15
-    max_trends_candidates: 10
+    max_chart_phrases_to_suggest: 10
+    max_serp_candidates: 12
+    max_trends_candidates: 8
+
+  # 6. South Asia (Ultra-high Android volume, low CPI)
+  - country: "in"
+    lang: "en"
+    label: "India (English)"
+    region: "south_asia"
+    tier: "radar"
+    ecpm_tier: "T3"
+    expand_az: false
+    max_chart_phrases_to_suggest: 10
+    max_serp_candidates: 12
+    max_trends_candidates: 8
+  - country: "pk"
+    lang: "en"
+    label: "Pakistan (English)"
+    region: "south_asia"
+    tier: "pulse"
+    ecpm_tier: "T3"
+    expand_az: false
+    max_chart_phrases_to_suggest: 8
+    max_serp_candidates: 10
+    max_trends_candidates: 6
 
 charts:
   enabled: true
@@ -144,6 +303,9 @@ suggest:
     es: ["ia", "gratis"]
     pt: ["ia", "gratis"]
     id: ["ai", "gratis"]
+    vi: ["ai", "miễn phí"]
+    th: ["ai"]
+    pl: ["ai", "darmowy"]
     tr: ["yapay zeka", "ücretsiz"]
     ar: ["ذكاء اصطناعي"]
 
@@ -305,6 +467,57 @@ suggest:
           - "تعديل الصور"
           - "قارئ مستندات"
 
+    vi:
+      core_vi:
+        expand_az: false
+        seeds:
+          - "quét pdf"
+          - "dọn dẹp điện thoại"
+          - "máy in di động"
+          - "nhận diện cây"
+          - "đo huyết áp"
+          - "đo nhịp tim"
+          - "tính calo"
+          - "dịch thuật ai"
+          - "khôi phục ảnh"
+          - "phim ngắn"
+          - "chỉnh sửa ảnh ai"
+          - "đọc tài liệu"
+
+    th:
+      core_th:
+        expand_az: false
+        seeds:
+          - "สแกน pdf"
+          - "ล้างขยะมือถือ"
+          - "เครื่องพิมพ์มือถือ"
+          - "สแกนต้นไม้"
+          - "วัดความดัน"
+          - "วัดอัตราการเต้นหัวใจ"
+          - "นับแคลอรี่"
+          - "แปลภาษา ai"
+          - "กู้คืนรูปภาพ"
+          - "ละครสั้น"
+          - "แต่งรูป ai"
+          - "อ่านเอกสาร"
+
+    pl:
+      core_pl:
+        expand_az: false
+        seeds:
+          - "skaner pdf"
+          - "czyszczenie telefonu"
+          - "drukarka mobilna"
+          - "rozpoznawanie roślin"
+          - "rozpoznawanie monet"
+          - "ciśnienie krwi"
+          - "pulsometr"
+          - "licznik kalorii"
+          - "tłumacz ai"
+          - "odzyskiwanie zdjęć"
+          - "krótkie dramy"
+          - "edytor zdjęć ai"
+
 funnel:
   max_chart_phrases_to_suggest: 25
   max_serp_candidates: 35
@@ -320,6 +533,11 @@ scoring:
   giant_app_min_installs: 50000000
   brand_giant_installs: 10000000
   brand_giant_ratings: 100000
+  # Filter <10K dead zombie apps & low-demand puddles
+  min_active_installs: 10000
+  min_active_daily_installs: 100.0
+  breakout_daily_installs: 300.0
+  demand_floor_top5_max_installs: 50000
   blacklist_terms:
     - "google"
     - "youtube"
@@ -371,11 +589,28 @@ scoring:
     - "absher"
     - "nubank"
     - "kwai"
+    - "zalo"
+    - "gcash"
+    - "allegro"
+    - "inpost"
+    - "rappi"
+    - "nequi"
+    - "yape"
+    - "careem"
+    - "talabat"
+    - "instapay"
+    - "easypaisa"
+    - "jazzcash"
+    - "daraz"
+    - "olx"
+    - "truecaller"
+    - "truemoney"
 
 reporting:
   top_opportunities_limit: 20
   top_brand_watchlist_limit: 8
   top_dark_horse_apps_limit: 15
+  translate_keywords: true
   dingtalk:
     enabled: false
     webhook_url: ""

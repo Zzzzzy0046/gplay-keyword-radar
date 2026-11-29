@@ -60,6 +60,38 @@ class RadarRepository:
         )
         self.conn.commit()
 
+    def get_runs_for_date(self, run_date: str) -> list[dict[str, Any]]:
+        rows = self.conn.execute(
+            """
+            SELECT run_id, run_date, mode, country, lang, status, requests_used,
+                   degraded_sources_json, notes
+            FROM runs
+            WHERE run_date = ?
+            ORDER BY started_at ASC
+            """,
+            (run_date,),
+        ).fetchall()
+        out: list[dict[str, Any]] = []
+        for r in rows:
+            try:
+                degraded = json.loads(r["degraded_sources_json"] or "[]")
+            except json.JSONDecodeError:
+                degraded = []
+            out.append(
+                {
+                    "run_id": r["run_id"],
+                    "run_date": r["run_date"],
+                    "mode": r["mode"],
+                    "country": r["country"],
+                    "lang": r["lang"],
+                    "status": r["status"],
+                    "requests_used": r["requests_used"] or 0,
+                    "degraded_sources": degraded,
+                    "notes": r["notes"] or "",
+                }
+            )
+        return out
+
     # ---- Suggest ----
 
     def get_completed_suggest_seeds(self, run_date: str, country: str, lang: str) -> set[str]:
@@ -255,8 +287,20 @@ class RadarRepository:
 
     # ---- App Cache ----
 
+    @staticmethod
+    def _opt_bool_col(row: sqlite3.Row, col: str) -> bool | None:
+        if col not in row.keys() or row[col] is None:
+            return None
+        return bool(row[col])
+
     def get_cached_app(
-        self, app_id: str, country: str, lang: str, ttl_days: int = 7
+        self,
+        app_id: str,
+        country: str,
+        lang: str,
+        ttl_days: int = 7,
+        *,
+        ref_date: date | None = None,
     ) -> AppDetailRecord | None:
         row = self.conn.execute(
             """
@@ -286,6 +330,18 @@ class RadarRepository:
                 return None
         except ValueError:
             return None
+
+        # Dynamically recompute age_days against ref_date so cached ages never drift
+        age_days = row["age_days"]
+        released_val = row["released"]
+        if released_val:
+            try:
+                rel_date = date.fromisoformat(str(released_val))
+                age_days = max(0, ((ref_date or date.today()) - rel_date).days)
+            except ValueError:
+                pass
+
+        keys = set(row.keys())
         return AppDetailRecord(
             app_id=row["app_id"],
             country=row["country"],
@@ -293,8 +349,8 @@ class RadarRepository:
             title=row["title"],
             developer=row["developer"],
             genre_id=row["genre_id"],
-            released=row["released"],
-            age_days=row["age_days"],
+            released=released_val,
+            age_days=age_days,
             installs_str=row["installs_str"],
             real_installs=row["real_installs"],
             ratings=row["ratings"],
@@ -302,6 +358,11 @@ class RadarRepository:
             summary=row["summary"],
             updated_ts=row["updated_ts"],
             fetched_at=row["fetched_at"],
+            contains_ads=self._opt_bool_col(row, "contains_ads"),
+            offers_iap=self._opt_bool_col(row, "offers_iap"),
+            iap_price_range=str(row["iap_price_range"] or "") if "iap_price_range" in keys else "",
+            is_free=self._opt_bool_col(row, "is_free"),
+            reviews_count=row["reviews_count"] if "reviews_count" in keys else None,
         )
 
     def save_app_detail(self, detail: AppDetailRecord) -> None:
@@ -309,8 +370,9 @@ class RadarRepository:
             """
             INSERT OR REPLACE INTO apps_cache
             (app_id, country, lang, title, developer, genre_id, released, age_days,
-             installs_str, real_installs, ratings, score, summary, updated_ts, fetched_at)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+             installs_str, real_installs, ratings, score, summary, updated_ts, fetched_at,
+             contains_ads, offers_iap, iap_price_range, is_free, reviews_count)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
             (
                 detail.app_id,
@@ -328,6 +390,11 @@ class RadarRepository:
                 detail.summary,
                 detail.updated_ts,
                 detail.fetched_at,
+                (1 if detail.contains_ads else 0) if detail.contains_ads is not None else None,
+                (1 if detail.offers_iap else 0) if detail.offers_iap is not None else None,
+                detail.iap_price_range,
+                (1 if detail.is_free else 0) if detail.is_free is not None else None,
+                detail.reviews_count,
             ),
         )
         self.conn.commit()
@@ -517,3 +584,69 @@ class RadarRepository:
             (run_date,),
         ).fetchall()
         return [self._row_to_score(r) for r in rows]
+
+    def get_scores_in_range_all_markets(
+        self, start_date: str, end_date: str
+    ) -> list[KeywordScoreRecord]:
+        rows = self.conn.execute(
+            """
+            SELECT * FROM keyword_scores
+            WHERE run_date >= ? AND run_date <= ?
+            ORDER BY run_date DESC, country, total_score DESC
+            """,
+            (start_date, end_date),
+        ).fetchall()
+        return [self._row_to_score(r) for r in rows]
+
+    def get_trends_for_date_all_markets(
+        self, run_date: str
+    ) -> dict[tuple[str, str], TrendsRecord]:
+        rows = self.conn.execute(
+            """
+            SELECT * FROM trends_snapshots
+            WHERE run_date = ?
+            """,
+            (run_date,),
+        ).fetchall()
+        out: dict[tuple[str, str], TrendsRecord] = {}
+        for row in rows:
+            out[(row["country"], row["keyword"])] = TrendsRecord(
+                keyword=row["keyword"],
+                avg_7d=row["avg_7d"],
+                avg_prev21d=row["avg_prev21d"],
+                slope_pct=row["slope_pct"],
+                latest_value=row["latest_value"],
+                peak_value=row["peak_value"],
+                series=json.loads(row["series_json"] or "[]"),
+                status=row["status"],
+            )
+        return out
+
+    # ---- Keyword Translations Cache ----
+
+    def get_translations(self, keywords: list[str], src_lang: str) -> dict[str, str]:
+        unique_kws = list(dict.fromkeys(k.strip() for k in keywords if k and k.strip()))
+        if not unique_kws:
+            return {}
+        placeholders = ",".join("?" for _ in unique_kws)
+        rows = self.conn.execute(
+            f"""
+            SELECT keyword, zh_text FROM keyword_translations
+            WHERE src_lang = ? AND keyword IN ({placeholders})
+            """,
+            [src_lang, *unique_kws],
+        ).fetchall()
+        return {r["keyword"]: r["zh_text"] for r in rows if r["zh_text"]}
+
+    def save_translations(self, mapping: dict[str, str], src_lang: str) -> None:
+        if not mapping:
+            return
+        now_iso = datetime.now(timezone.utc).isoformat()
+        self.conn.executemany(
+            """
+            INSERT OR REPLACE INTO keyword_translations (keyword, src_lang, zh_text, updated_at)
+            VALUES (?, ?, ?, ?)
+            """,
+            [(kw, src_lang, zh, now_iso) for kw, zh in mapping.items() if kw and zh],
+        )
+        self.conn.commit()

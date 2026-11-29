@@ -15,7 +15,7 @@ from gplay_radar.collectors.trends import TrendsCollector
 from gplay_radar.config import load_config
 from gplay_radar.pipeline.runner import RadarPipeline
 from gplay_radar.reporting.markdown import render_inspect_card
-from gplay_radar.storage.db import connect_db, init_db
+from gplay_radar.storage.db import connect_db, init_db, merge_sqlite_dbs
 
 
 def _setup_logging(verbose: bool) -> None:
@@ -96,23 +96,45 @@ def main(argv: list[str] | None = None) -> int:
     sub.add_parser("init-db", help="Initialize SQLite database tables")
     sub.add_parser("check-health", help="Verify live connectivity to all 4 public data sources")
 
+    merge_p = sub.add_parser("merge-db", help="Merge shard SQLite databases into one target database")
+    merge_p.add_argument("--target", required=True, help="Target SQLite DB path")
+    merge_p.add_argument("sources", nargs="+", help="Source shard SQLite DB path(s)")
+
     run_parser = sub.add_parser("run", help="Run daily or weekly monitoring pipeline")
     run_sub = run_parser.add_subparsers(dest="run_type", required=True)
 
     daily_p = run_sub.add_parser("daily", help="Run daily discovery, enrichment, scoring & report")
     daily_p.add_argument("--date", help="Override run date (YYYY-MM-DD)")
-    daily_p.add_argument("--market", help="Filter country code(s), e.g. us or de,br,sa")
-    daily_p.add_argument("--region", help="Filter region(s): na, eu, latam, sea_mena")
+    daily_p.add_argument("--market", help="Filter country code(s), e.g. us or de,vn,th,br,sa")
+    daily_p.add_argument("--region", help="Filter region(s): na, eu, sea, latam, mena, south_asia")
     daily_p.add_argument("--no-trends", action="store_true", help="Skip Google Trends step")
     daily_p.add_argument("--no-push", action="store_true", help="Skip DingTalk push")
+    daily_p.add_argument(
+        "--shard-only",
+        action="store_true",
+        help="Skip cross-market summary/dashboard/push (used in parallel CI shards before merge-db + publish)",
+    )
+
+    publish_p = run_sub.add_parser(
+        "publish",
+        help="Publish global summary, interactive dashboard, optional weekly rollup, and DingTalk card from SQLite",
+    )
+    publish_p.add_argument("--date", help="Run date (YYYY-MM-DD)")
+    publish_p.add_argument("--weekly", action="store_true", help="Also regenerate 7-day rolling weekly reports")
+    publish_p.add_argument("--market", help="Optional country filter for weekly reports")
+    publish_p.add_argument("--region", help="Optional region filter for weekly reports")
+    publish_p.add_argument("--no-push", action="store_true", help="Skip DingTalk push")
 
     weekly_p = run_sub.add_parser("weekly", help="Generate 7-day rolling opportunity weekly report")
     weekly_p.add_argument("--date", help="End date of 7-day window (YYYY-MM-DD)")
     weekly_p.add_argument("--market", help="Filter country code(s), e.g. us or de,br")
-    weekly_p.add_argument("--region", help="Filter region(s): na, eu, latam, sea_mena")
+    weekly_p.add_argument("--region", help="Filter region(s): na, eu, sea, latam, mena, south_asia")
 
     global_p = run_sub.add_parser("global-summary", help="Regenerate cross-market daily summary from SQLite")
     global_p.add_argument("--date", help="Run date (YYYY-MM-DD)")
+
+    dash_p = run_sub.add_parser("dashboard", help="Generate interactive Chinese HTML visual decision dashboard")
+    dash_p.add_argument("--date", help="Run date (YYYY-MM-DD)")
 
     insp_p = sub.add_parser("inspect", help="Live-inspect opportunity score for a single keyword")
     insp_p.add_argument("keyword", help="Keyword to inspect, e.g. 'coin identifier'")
@@ -128,6 +150,13 @@ def main(argv: list[str] | None = None) -> int:
         return _cmd_init_db(config_path)
     if args.command == "check-health":
         return _cmd_check_health(config_path)
+    if args.command == "merge-db":
+        stats = merge_sqlite_dbs(args.target, args.sources)
+        print(
+            f"Merged {stats['sources_merged']} shard DB(s) into {args.target} "
+            f"(new_runs={stats['new_runs']}, rows_written={stats['rows_written']})"
+        )
+        return 0
 
     cfg = load_config(config_path)
     pipeline = RadarPipeline(cfg)
@@ -140,6 +169,7 @@ def main(argv: list[str] | None = None) -> int:
                 region_filter=args.region,
                 skip_trends=args.no_trends,
                 skip_push=args.no_push,
+                skip_publish=args.shard_only,
             )
             for s in summaries:
                 print(
@@ -150,6 +180,29 @@ def main(argv: list[str] | None = None) -> int:
                 print(f"Report saved to: {s.report_path}")
             if summaries and summaries[-1].global_summary_path:
                 print(f"Global summary saved to: {summaries[-1].global_summary_path}")
+            if summaries and summaries[-1].dashboard_path:
+                print(f"Visual dashboard saved to: {summaries[-1].dashboard_path}")
+            return 0
+
+        if args.command == "run" and args.run_type == "publish":
+            ref_date = date.fromisoformat(args.date) if args.date else None
+            pub = pipeline.publish_daily(
+                run_date=ref_date,
+                skip_push=args.no_push,
+                run_weekly=args.weekly,
+                market_filter=args.market,
+                region_filter=args.region,
+            )
+            if pub.get("global_summary_path"):
+                print(f"Global summary saved to: {pub['global_summary_path']}")
+            if pub.get("dashboard_path"):
+                print(f"Visual dashboard saved to: {pub['dashboard_path']}")
+            if pub.get("dingtalk_preview_path"):
+                print(f"DingTalk preview saved to: {pub['dingtalk_preview_path']}")
+            for wp in pub.get("weekly_paths") or []:
+                print(f"Weekly report saved to: {wp}")
+            if pub.get("dingtalk_pushed"):
+                print("DingTalk summary pushed successfully.")
             return 0
 
         if args.command == "run" and args.run_type == "weekly":
@@ -170,6 +223,15 @@ def main(argv: list[str] | None = None) -> int:
                 print(f"Global summary saved to: {gpath}")
             else:
                 print("Need at least 2 markets with data on that date to generate global summary.")
+            return 0
+
+        if args.command == "run" and args.run_type == "dashboard":
+            ref_date = date.fromisoformat(args.date) if args.date else None
+            dpath = pipeline.generate_dashboard(run_date=ref_date)
+            if dpath:
+                print(f"Visual dashboard saved to: {dpath}")
+            else:
+                print("No scored keyword data found on that date to build dashboard.")
             return 0
 
         if args.command == "inspect":

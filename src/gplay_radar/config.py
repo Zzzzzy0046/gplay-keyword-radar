@@ -21,10 +21,12 @@ class StorageConfig:
 class NetworkConfig:
     proxy: str = ""
     timeout_seconds: float = 20.0
-    min_delay_seconds: float = 0.6
-    max_delay_seconds: float = 1.5
+    min_delay_seconds: float = 0.35
+    max_delay_seconds: float = 0.85
+    trends_min_delay_seconds: float = 1.0
+    trends_max_delay_seconds: float = 2.0
     max_retries: int = 3
-    daily_request_budget: int = 2500
+    daily_request_budget: int = 3000
 
 
 @dataclass
@@ -87,6 +89,10 @@ class ScoringConfig:
     giant_app_min_installs: int = 50_000_000
     brand_giant_installs: int = 10_000_000
     brand_giant_ratings: int = 100_000
+    min_active_installs: int = 10_000
+    min_active_daily_installs: float = 100.0
+    breakout_daily_installs: float = 300.0
+    demand_floor_top5_max_installs: int = 50_000
     blacklist_terms: list[str] = field(default_factory=list)
 
 
@@ -103,6 +109,7 @@ class ReportingConfig:
     top_opportunities_limit: int = 20
     top_brand_watchlist_limit: int = 8
     top_dark_horse_apps_limit: int = 15
+    translate_keywords: bool = True
     dingtalk: DingTalkConfig = field(default_factory=DingTalkConfig)
 
 
@@ -141,6 +148,16 @@ def _opt_bool(val: Any) -> bool | None:
     return bool(val) if val is not None else None
 
 
+def _infer_ecpm_tier(country: str, region: str) -> str:
+    c = country.lower()
+    r = region.lower()
+    if c in {"us", "gb", "uk", "ca", "au", "de", "fr", "es", "jp", "kr", "sg", "ae"} or r in {"na"}:
+        return "T1"
+    if c in {"sa", "br", "mx", "tr", "tw", "th", "my", "cl", "pl"}:
+        return "T2"
+    return "T3"
+
+
 def _parse_seed_groups(raw_groups: dict[str, Any] | None) -> list[SeedGroupConfig]:
     groups: list[SeedGroupConfig] = []
     for gname, gdata in (raw_groups or {}).items():
@@ -176,10 +193,12 @@ def load_config(config_path: str | Path) -> AppConfig:
     network = NetworkConfig(
         proxy=str(net_raw.get("proxy", "") or ""),
         timeout_seconds=float(net_raw.get("timeout_seconds", 20.0)),
-        min_delay_seconds=float(net_raw.get("min_delay_seconds", 0.6)),
-        max_delay_seconds=float(net_raw.get("max_delay_seconds", 1.5)),
+        min_delay_seconds=float(net_raw.get("min_delay_seconds", 0.35)),
+        max_delay_seconds=float(net_raw.get("max_delay_seconds", 0.85)),
+        trends_min_delay_seconds=float(net_raw.get("trends_min_delay_seconds", 1.0)),
+        trends_max_delay_seconds=float(net_raw.get("trends_max_delay_seconds", 2.0)),
         max_retries=int(net_raw.get("max_retries", 3)),
-        daily_request_budget=int(net_raw.get("daily_request_budget", 2500)),
+        daily_request_budget=int(net_raw.get("daily_request_budget", 3000)),
     )
 
     markets_raw = raw.get("markets") or [{"country": "us", "lang": "en", "label": "US (English)"}]
@@ -195,6 +214,10 @@ def load_config(config_path: str | Path) -> AppConfig:
             max_chart_phrases_to_suggest=_opt_int(m.get("max_chart_phrases_to_suggest")),
             max_serp_candidates=_opt_int(m.get("max_serp_candidates")),
             max_trends_candidates=_opt_int(m.get("max_trends_candidates")),
+            ecpm_tier=str(
+                m.get("ecpm_tier")
+                or _infer_ecpm_tier(str(m.get("country", "us")), str(m.get("region", "na")))
+            ).upper(),
         )
         for m in markets_raw
     ]
@@ -251,6 +274,10 @@ def load_config(config_path: str | Path) -> AppConfig:
         giant_app_min_installs=int(scoring_raw.get("giant_app_min_installs", 50_000_000)),
         brand_giant_installs=int(scoring_raw.get("brand_giant_installs", 10_000_000)),
         brand_giant_ratings=int(scoring_raw.get("brand_giant_ratings", 100_000)),
+        min_active_installs=int(scoring_raw.get("min_active_installs", 10_000)),
+        min_active_daily_installs=float(scoring_raw.get("min_active_daily_installs", 100.0)),
+        breakout_daily_installs=float(scoring_raw.get("breakout_daily_installs", 300.0)),
+        demand_floor_top5_max_installs=int(scoring_raw.get("demand_floor_top5_max_installs", 50_000)),
         blacklist_terms=[str(t).strip().lower() for t in (scoring_raw.get("blacklist_terms") or []) if str(t).strip()],
     )
 
@@ -267,6 +294,7 @@ def load_config(config_path: str | Path) -> AppConfig:
         top_opportunities_limit=int(rep_raw.get("top_opportunities_limit", 20)),
         top_brand_watchlist_limit=int(rep_raw.get("top_brand_watchlist_limit", 8)),
         top_dark_horse_apps_limit=int(rep_raw.get("top_dark_horse_apps_limit", 15)),
+        translate_keywords=bool(rep_raw.get("translate_keywords", True)),
         dingtalk=dingtalk,
     )
 

@@ -75,24 +75,67 @@ class TestMultilingualSupport(unittest.TestCase):
         is_brand, _ = detect_brand_keyword("escaner pdf", serp, details, set(), cfg, lang="es")
         self.assertFalse(is_brand)
 
-    def test_config_loads_all_10_markets_and_global_summary(self) -> None:
+    def test_vietnamese_thai_and_polish_support(self) -> None:
+        # Vietnamese diacritics preserved; download noise filtered
+        self.assertEqual(normalize_keyword("Quét PDF: Máy In Di Động!"), "quét pdf máy in di động")
+        self.assertFalse(is_valid_candidate_keyword("tải ứng dụng miễn phí", lang="vi"))
+        self.assertTrue(is_valid_candidate_keyword("quét pdf miễn phí", lang="vi"))
+
+        # Thai script preserved without spaces; single >=4 char functional Thai phrase allowed
+        self.assertEqual(normalize_keyword("สแกนเอกสาร PDF: ล้างขยะมือถือ"), "สแกนเอกสาร pdf ล้างขยะมือถือ")
+        th_phrases = extract_phrases_from_chart_app("AppPro: ล้างขยะมือถือ - สแกนต้นไม้", developer="Indie", lang="th")
+        self.assertTrue(any("ล้างขยะมือถือ" in p or "สแกนต้นไม้" in p for p in th_phrases))
+        self.assertFalse(is_valid_candidate_keyword("ดาวน์โหลดฟรี", lang="th"))
+        self.assertTrue(is_valid_candidate_keyword("ล้างขยะมือถือ", lang="th"))
+
+        # Thai skips Latin a-z expansion
+        cfg = SuggestConfig(
+            enabled=True,
+            az_letters_per_day=6,
+            intent_prefixes_by_lang={"th": ["ai"]},
+            seed_groups_by_lang={"th": [SeedGroupConfig(name="core_th", expand_az=True, seeds=["สแกน pdf"])]},
+        )
+        th_queries = [q for q, _ in build_seed_queries(cfg, date(2026, 11, 29), lang="th")]
+        self.assertIn("สแกน pdf", th_queries)
+        self.assertIn("ai สแกน pdf", th_queries)
+        self.assertFalse(any(q.endswith(" a") or q.endswith(" b") for q in th_queries))
+
+        # Polish diacritics preserved & download noise filtered
+        self.assertEqual(normalize_keyword("Skaner PDF — Odzyskiwanie Zdjęć!"), "skaner pdf odzyskiwanie zdjęć")
+        self.assertFalse(is_valid_candidate_keyword("pobierz aplikacja darmowy", lang="pl"))
+        self.assertTrue(is_valid_candidate_keyword("skaner pdf", lang="pl"))
+
+    def test_config_loads_all_24_markets_across_6_regions_and_global_summary(self) -> None:
         cfg_path = Path(__file__).resolve().parent.parent / "config.yaml"
         cfg = load_config(cfg_path)
         countries = {m.country for m in cfg.markets}
-        self.assertEqual(countries, {"us", "de", "fr", "es", "br", "mx", "id", "in", "sa", "tr"})
+        expected_24 = {
+            "us",
+            "de", "fr", "es", "pl",
+            "id", "vn", "th", "ph", "my", "sg",
+            "br", "mx", "co", "ar", "cl", "pe",
+            "sa", "ae", "eg", "ma", "tr",
+            "in", "pk",
+        }
+        self.assertEqual(countries, expected_24)
+        regions = {m.region for m in cfg.markets}
+        self.assertEqual(regions, {"na", "eu", "sea", "latam", "mena", "south_asia"})
         for m in cfg.markets:
             self.assertTrue(len(cfg.suggest.groups_for_lang(m.lang)) >= 1)
+            self.assertIn(m.ecpm_tier, {"T1", "T2", "T3"})
 
-        # Render cross-market summary with a shared dark horse across US + DE + BR
+        # Render cross-market summary with a shared dark horse across US + DE + BR + VN
         markets_map = {m.country: m for m in cfg.markets}
         scores = [
             KeywordScoreRecord("2026-11-26", "us", "en", "restore scan", "baseline", [], False, "", 25, 34, 12, 71.0, {}, []),
             KeywordScoreRecord("2026-11-26", "de", "de", "foto wiederherstellen", "baseline", [], False, "", 24, 30, 10, 64.0, {}, []),
+            KeywordScoreRecord("2026-11-26", "vn", "vi", "khôi phục ảnh", "baseline", [], False, "", 22, 28, 8, 58.0, {}, []),
         ]
         dh_map = {
             "us": [DarkHorseApp("com.photo.restore.scan", "Photo Restore Scan", "VIP", "TOOLS", "topselling_free", 15, None, None, "100,000+", 100_000, ["low"])],
             "de": [DarkHorseApp("com.photo.restore.scan", "Foto Wiederherstellen", "VIP", "TOOLS", "topselling_free", 9, None, None, "100,000+", 100_000, ["low"])],
             "br": [DarkHorseApp("com.photo.restore.scan", "Restaurar Fotos", "VIP", "TOOLS", "topselling_free", 12, None, None, "100,000+", 100_000, ["low"])],
+            "vn": [DarkHorseApp("com.photo.restore.scan", "Khôi Phục Ảnh", "VIP", "TOOLS", "topselling_free", 7, None, None, "100,000+", 100_000, ["low"])],
         }
         md = render_global_summary_report(
             run_date="2026-11-26",
@@ -100,9 +143,10 @@ class TestMultilingualSupport(unittest.TestCase):
             scores_all=scores,
             dark_horses_by_market=dh_map,
         )
-        self.assertIn("3国", md)
+        self.assertIn("4国", md)
         self.assertIn("Photo Restore Scan", md)
         self.assertIn("foto wiederherstellen", md)
+        self.assertIn("khôi phục ảnh", md)
 
 
 if __name__ == "__main__":

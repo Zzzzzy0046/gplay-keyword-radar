@@ -66,16 +66,23 @@ class TestNormalizeAndDiff(unittest.TestCase):
             SuggestRecord("coin", "coin identifier value", 1, "tools"),
             SuggestRecord("coin i", "coin identifier value", 2, "tools"),
             SuggestRecord("pdf", "pdf scanner", 1, "tools"),
+            # Unseen rotated seed should be exploratory_new, NOT fake is_new_in_suggest
+            SuggestRecord("pdf z", "pdf zipper tool", 1, "tools"),
         ]
         history = [
             {"run_date": "2026-11-25", "seed_query": "pdf", "suggestion": "pdf scanner", "rank": 1, "group_name": "tools"},
             {"run_date": "2026-11-24", "seed_query": "pdf", "suggestion": "pdf scanner", "rank": 1, "group_name": "tools"},
+            {"run_date": "2026-11-25", "seed_query": "coin", "suggestion": "coin identifier", "rank": 1, "group_name": "tools"},
         ]
         mode, cands = build_keyword_candidates(today, history, dark_horses=[], blacklist=set())
         self.assertEqual(mode, "diff")
         self.assertEqual(cands[0].keyword, "coin identifier value")
         self.assertTrue(cands[0].is_new_in_suggest)
         self.assertEqual(cands[0].prefix_count, 2)
+
+        by_kw = {c.keyword: c for c in cands}
+        self.assertFalse(by_kw["pdf zipper tool"].is_new_in_suggest)
+        self.assertTrue(by_kw["pdf zipper tool"].is_exploratory_new)
 
 
 if __name__ == "__main__":

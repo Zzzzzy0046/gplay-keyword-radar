@@ -77,6 +77,9 @@ class _FakeDetail:
             summary="Identify rare coins",
             updated_ts=None,
             fetched_at="2026-11-26T00:00:00+00:00",
+            contains_ads=True,
+            offers_iap=True,
+            iap_price_range="$2.99 - $29.99",
         )
 
 
@@ -85,6 +88,14 @@ class _DegradedTrends:
 
     def fetch_keyword(self, keyword: str, country: str = "us", lang: str = "en"):
         return TrendsRecord(keyword, None, None, None, None, None, status="unavailable")
+
+    def close(self) -> None:
+        pass
+
+
+class _FakeTranslator:
+    def translate_batch(self, keywords: list[str], src_lang: str = "auto", chunk_size: int = 20):
+        return {kw: f"中文_{kw}" for kw in keywords}
 
     def close(self) -> None:
         pass
@@ -133,6 +144,7 @@ class TestPipelineAndReporting(unittest.TestCase):
                 serp_collector=_FakeSerp(),
                 app_detail_collector=_FakeDetail(),
                 trends_collector=_DegradedTrends(),
+                translator=_FakeTranslator(),
             )
             res1 = pipe1.run_daily(run_date=date(2026, 11, 25))
             self.assertEqual(len(res1), 1)
@@ -156,6 +168,7 @@ class TestPipelineAndReporting(unittest.TestCase):
                 serp_collector=_FakeSerp(),
                 app_detail_collector=_FakeDetail(),
                 trends_collector=_DegradedTrends(),
+                translator=_FakeTranslator(),
             )
             res2 = pipe2.run_daily(run_date=date(2026, 11, 26))
             self.assertEqual(res2[0].mode, "diff")

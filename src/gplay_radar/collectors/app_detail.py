@@ -48,6 +48,16 @@ class AppDetailCollector:
                 if not isinstance(updated_ts, int):
                     updated_ts = None
 
+                contains_ads_raw = info.get("containsAds")
+                contains_ads = bool(contains_ads_raw) if isinstance(contains_ads_raw, bool) else None
+                offers_iap_raw = info.get("offersIAP")
+                offers_iap = bool(offers_iap_raw) if isinstance(offers_iap_raw, bool) else None
+                iap_price_range = str(info.get("inAppProductPrice") or "").strip()
+                is_free_raw = info.get("free")
+                is_free = bool(is_free_raw) if isinstance(is_free_raw, bool) else None
+                reviews_raw = info.get("reviews")
+                reviews_count = reviews_raw if isinstance(reviews_raw, int) else None
+
                 return AppDetailRecord(
                     app_id=app_id,
                     country=country,
@@ -64,6 +74,11 @@ class AppDetailCollector:
                     summary=str(info.get("summary") or "").strip(),
                     updated_ts=updated_ts,
                     fetched_at=datetime.now(timezone.utc).isoformat(),
+                    contains_ads=contains_ads,
+                    offers_iap=offers_iap,
+                    iap_price_range=iap_price_range,
+                    is_free=is_free,
+                    reviews_count=reviews_count,
                 )
             except Exception as exc:
                 last_err = exc

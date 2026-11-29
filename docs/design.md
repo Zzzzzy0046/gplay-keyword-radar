@@ -28,12 +28,12 @@ config.yaml -> [1. Discovery] -> SQLite -> [2. Filter & Diff] -> [3. Enrich] -> 
 
 1. **Google Play 联想词（Suggest）**：调用 Google Play Web 原生 `batchexecute` RPC `IJ4APc`（`hl=en&gl=us`），采集核心种子词、按日轮转的 `a-z` 扩展以及榜单黑马 App 反推词根。
 2. **Google Play 分类榜单（Charts）**：调用原生 `batchexecute` RPC `vyAe2`（精简请求体），每日拉取关注品类的 Top Free（前 100）和 Top Grossing（前 50），直接获取排名、包名、标题、安装量级与简介，识别**榜单黑马 App**（排名跃升 `>=15`、新进榜或安装量 `<=100 万` 却进前排的 App），并对其标题拆词反哺到 Suggest。
-3. **搜索结果与竞品详情（SERP & Detail）**：仅对漏斗筛出的 Top 35 候选词执行搜索（`google_play_scraper.search`）与详情补齐（`google_play_scraper.app`），获取精确安装数 `realInstalls`、首次发布时间 `released`、评分数与短描述；详情缓存在 `apps_cache` 7 天，避免重复抓取巨头 App。
-4. **Google Trends 交叉验证**：对 SERP 筛选后的 Top 20 词（每批 5 词打包，仅 4 次请求）通过 Cookie 预热 + `/trends/api/explore` + `/trends/api/widgetdata/multiline` 获取 US 近 30 天日级曲线。设为**可降级加分项**：若遇 429，记录 `degraded` 告警且照常出报。
+3. **搜索结果与竞品详情（SERP & Detail）**：在 Stage 2 先做**词群去重聚类**（合并高度重叠的近义/子串 n-gram，避免单一黑马占满大半席位），再对 Top 35（US）/ Top 15（其他 9 国）代表词执行搜索（自研多区 HTML 解析器，兼容 EU/DMA 布局）与详情补齐（`google_play_scraper.app`），免费一并提取精确安装数 `realInstalls`、首次发布时间 `released`、评分数、**含广告标记 `containsAds`、含内购标记 `offersIAP` 与内购价格区间 `inAppProductPrice`**；详情缓存在 `apps_cache` 7 天，读取时按 `ref_date` 动态重算 `age_days`，跨国复用英文元数据并自动兼容旧库迁移。
+4. **Google Trends 交叉验证**：对 SERP 筛选后的 Top 非品牌词单条自归一化抓取近 30 天日级曲线，过滤 `hasData=false` 缺口与前期零值截断伪影，并内置**稀疏/单日毛刺保护**（至少 4 个活跃日、近 7 天至少 3 个活跃日才允许判定正向飙升，并对单日极端毛刺做缩尾处理）。设为**可降级加分项**：按市场重置 429 计数（仅连续 3 个市场均触发 429 时全局熔断），不阻塞出报。
 
 **稳定性保障**：
-- 统一随机抖动节流（`0.6s–1.5s`）、429/5xx 指数退避重试、每日请求预算上限（默认 600 次）。
-- SQLite 主键包含 `(run_date, country, lang, ...)`，支持同日重跑幂等跳过已抓条目。
+- 按域名独立节流与线程安全随机抖动（Google Play `0.35s–0.85s`，Google Trends 独立 `1.0s–2.0s`）、429/5xx 指数退避重试、每日请求预算上限（默认 3000 次，预算耗尽时整层干净退出）。
+- SQLite 主键包含 `(run_date, country, lang, ...)`，支持同日重跑幂等跳过已抓条目；`init_db` 自动执行增量字段迁移。
 
 ## 4. SQLite Schema 与选品机会评分模型
 
@@ -41,21 +41,24 @@ config.yaml -> [1. Discovery] -> SQLite -> [2. Filter & Diff] -> [3. Enrich] -> 
 - `runs`：运行记录、状态、请求消耗、降级源列表。
 - `suggest_snapshots`：每日每种子词的联想结果与顺位。
 - `chart_snapshots`：每日每品类每榜单的 App 排名、安装量级与标题。
-- `apps_cache`：App 详情元数据缓存（7 天 TTL）。
+- `apps_cache`：App 详情元数据缓存（7 天 TTL，含 `contains_ads` / `offers_iap` / `iap_price_range` / `is_free` / `reviews_count`）。
 - `serp_snapshots`：每日候选词的 SERP Top 10 结果。
-- `trends_snapshots`：每日候选词的 Google Trends 7d/30d 斜率与原始序列。
-- `keyword_scores`：每日最终评分、分项得分、品牌标记与 Top 竞品摘要。
+- `trends_snapshots`：每日候选词的 Google Trends 7d/30d 斜率、状态（`ok`/`sparse`/`empty`/`unavailable`）与原始序列。
+- `keyword_scores`：每日最终评分、分项得分、品牌标记、词群变体、变现适配、风险提示与 Top 竞品摘要。
 
 ### 4.2 机会评分模型（0–100 分）
 - **热度异动分 `momentum_score`（0–40 分）**：
-  - 有历史基线时（`diff` 模式）：新进联想词、对比 7 天滚动中位数的顺位跃升（防单日抖动）、多种子词共现宽度、关联榜单黑马 App 数量与涨幅。
+  - 有历史基线时（`diff` 模式）：**严格按同 `seed_query` 历史口径比对**，仅对「过去 7 天查过的同词根下首次冒头」的词标记为 `真·联想新冒头`（`is_new_in_suggest`）；每日轮转 `a-z` 或动态注入黑马新词根带来的首见词归类为 `新探索词`（`is_exploratory_new`），不再虚标新冒头；同时结合同词根顺位跃升、多词根共现、关联榜单黑马与词群覆盖度计分。
   - 冷启动首日（`baseline` 模式）：明确标记为「基线扫描」，依据联想前排占位、多种子共现与榜单低装高排黑马信号排序，不虚报涨幅。
-- **竞争可切入度分 `entry_score`（0–45 分）**：
-  - SERP Top 10 中新发布 App 占比（`<365 天` 及 `<180 天` 额外加权）；
-  - 中小体量 App 占比（`<100 万` 安装及 Top 5 `<50 万`）；
-  - 非巨头垄断空间（Top 5 中 `>=5000 万` 巨头越少分越高）；
-  - ASO 供给缺口（Top 10 标题未精确覆盖该词的比例，反映标题优化空白）。
+- **竞争可切入度与商业化适配分 `entry_score`（0–45 分）**：
+  - **有效新包占比与增速爆发**：SERP Top 10 中新发布（`<365 天` / `<180 天`）且非僵尸包（安装 `>=1万` 或日均增速 `>=100/天`）的占比，以及高增速起量新包（`>=300/天`）加成；
+  - **有效中小包占比**：Top 10 / Top 5 中 `<100 万` 且非僵尸包占比；
+  - **非巨头垄断空间**：Top 5 中 `>=5000 万` 巨头越少分越高；
+  - **ASO 供给缺口**：Top 10 标题未精确覆盖该词的比例；
+  - **D7 ROI 变现结构适配**：统计竞品 `containsAds` / `offersIAP` 比例，区分「纯广告主导」「Ads+IAP 混合」「重订阅/IAP」「无明显变现（公用/硬件）」并做轻量加减权；
+  - **需求底线保护**：若 Top 5 最大安装 `<5 万` 且无榜单黑马且 Trends 稀疏/为空，折半降权并打上 `低量疑似死词` 标签。
 - **外部趋势加成 `trends_score`（0–15 分）**：
-  - 近 7 天均值对比前 21 天均值的涨幅斜率；Trends 降级时给中性基准分 5 分并在报告标注。
-- **自动品牌词识别与分流**：
-  - 结合静态大厂黑名单 + SERP 启发式规则（若 #1 App 品牌前缀/开发商与关键词高度重合，且 #1 为千万级巨头或 Top 10 中其余竞品极少包含该词），自动标记 `is_brand=True`，主榜降权并分流至「品牌词飙升观察」子表，确保主榜聚焦通用需求机会词。
+  - 近 7 天（缩尾防单日毛刺）对比前 21 天活跃段均值的涨幅斜率；`sparse`/`empty` 给 4 分，429 降级给中性基准分 5 分并在报告标注。
+- **自动品牌词识别与商业风险标签**：
+  - 结合静态大厂黑名单 + **全泛需求词防误杀保护** + **SERP Top 3 无空格/前后缀/开发商匹配** + **榜单来源造词核验**，自动分流真品牌词并保留泛需求词；
+  - 同步输出非阻断式商业风险标签（版权/侵权高封号风险、医疗健康合规敏感、硬件伴侣依赖、纯订阅回本偏慢、低量疑似死词），多国总览与钉钉卡片按 **eCPM 价值梯队（T1 / T2 / T3）** 分层展示。

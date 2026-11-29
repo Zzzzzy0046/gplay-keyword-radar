@@ -4,7 +4,9 @@ import logging
 import os
 import random
 import re
+import threading
 import time
+import urllib.parse
 from datetime import date, datetime
 from typing import Any
 
@@ -23,6 +25,27 @@ DEFAULT_HEADERS = {
     "Accept-Language": "en-US,en;q=0.9",
 }
 
+_ABBREV_INSTALLS_RE = re.compile(
+    r"^\+?\s*(\d+(?:[.,]\d+)?)\s*(mrd\.?|mio\.?|tsd\.?|mil|mi|jt|rb|mn|k|m|b|مليار|مليون|ألف)\s*\+?$",
+    flags=re.IGNORECASE,
+)
+_INSTALL_MULTIPLIERS: dict[str, int] = {
+    "k": 1_000,
+    "tsd": 1_000,
+    "rb": 1_000,
+    "mil": 1_000,
+    "ألف": 1_000,
+    "m": 1_000_000,
+    "mio": 1_000_000,
+    "mi": 1_000_000,
+    "jt": 1_000_000,
+    "mn": 1_000_000,
+    "مليون": 1_000_000,
+    "b": 1_000_000_000,
+    "mrd": 1_000_000_000,
+    "مليار": 1_000_000_000,
+}
+
 
 class RequestBudgetExceeded(RuntimeError):
     """Raised when daily HTTP request budget is reached."""
@@ -35,7 +58,18 @@ class SchemaChangedError(RuntimeError):
 def parse_installs(installs_str: str | None) -> int | None:
     if not installs_str:
         return None
-    digits = re.sub(r"[^\d]", "", str(installs_str))
+    cleaned = str(installs_str).strip()
+    m = _ABBREV_INSTALLS_RE.match(cleaned)
+    if m:
+        num_str = m.group(1).replace(",", ".")
+        unit = m.group(2).rstrip(".").lower()
+        mult = _INSTALL_MULTIPLIERS.get(unit)
+        if mult:
+            try:
+                return int(round(float(num_str) * mult))
+            except ValueError:
+                pass
+    digits = re.sub(r"[^\d]", "", cleaned)
     if not digits:
         return None
     try:
@@ -50,7 +84,7 @@ def parse_released_date(released_str: str | None, ref_date: date | None = None) 
         return None, None
     cleaned = str(released_str).strip()
     ref = ref_date or date.today()
-    for fmt in ("%b %d, %Y", "%B %d, %Y", "%Y-%m-%d", "%d %b %Y"):
+    for fmt in ("%b %d, %Y", "%B %d, %Y", "%Y-%m-%d", "%d %b %Y", "%d %B %Y", "%d.%m.%Y", "%Y/%m/%d"):
         try:
             parsed = datetime.strptime(cleaned, fmt).date()
             age = max(0, (ref - parsed).days)
@@ -68,13 +102,14 @@ def ensure_env_proxy(proxy: str | None) -> None:
 
 
 class ThrottledHttpClient:
-    """Shared throttled HTTP client with jitter, retry/backoff, and daily request budget."""
+    """Shared thread-safe throttled HTTP client with per-host jitter, retry/backoff, and daily budget."""
 
     def __init__(self, network_cfg: NetworkConfig, proxy: str | None = None) -> None:
         self.cfg = network_cfg
         self.proxy = proxy
         self.requests_used = 0
-        self._last_request_ts = 0.0
+        self._lock = threading.Lock()
+        self._last_request_by_host: dict[str, float] = {}
         ensure_env_proxy(proxy)
         client_kwargs: dict[str, Any] = {
             "headers": dict(DEFAULT_HEADERS),
@@ -87,26 +122,47 @@ class ThrottledHttpClient:
 
     @property
     def remaining_budget(self) -> int:
-        return max(0, self.cfg.daily_request_budget - self.requests_used)
+        with self._lock:
+            return max(0, self.cfg.daily_request_budget - self.requests_used)
 
     def has_budget(self, count: int = 1) -> bool:
-        return (self.requests_used + count) <= self.cfg.daily_request_budget
+        with self._lock:
+            return (self.requests_used + count) <= self.cfg.daily_request_budget
 
-    def wait_slot(self, consume_budget: bool = True) -> None:
-        if consume_budget:
-            if self.requests_used >= self.cfg.daily_request_budget:
-                raise RequestBudgetExceeded(
-                    f"Daily request budget ({self.cfg.daily_request_budget}) reached."
-                )
-            self.requests_used += 1
+    def wait_slot(
+        self,
+        consume_budget: bool = True,
+        *,
+        host: str = "play.google.com",
+        min_delay: float | None = None,
+        max_delay: float | None = None,
+    ) -> None:
+        lo = self.cfg.min_delay_seconds if min_delay is None else min_delay
+        hi = self.cfg.max_delay_seconds if max_delay is None else max_delay
+        sleep_for = 0.0
+        with self._lock:
+            if consume_budget:
+                if self.requests_used >= self.cfg.daily_request_budget:
+                    raise RequestBudgetExceeded(
+                        f"Daily request budget ({self.cfg.daily_request_budget}) reached."
+                    )
+                self.requests_used += 1
 
-        now = time.monotonic()
-        if self._last_request_ts > 0:
-            delay = random.uniform(self.cfg.min_delay_seconds, self.cfg.max_delay_seconds)
-            elapsed = now - self._last_request_ts
-            if elapsed < delay:
-                time.sleep(delay - elapsed)
-        self._last_request_ts = time.monotonic()
+            now = time.monotonic()
+            last_ts = self._last_request_by_host.get(host, 0.0)
+            if last_ts > 0 and hi > 0:
+                delay = random.uniform(lo, max(lo, hi))
+                target_ts = last_ts + delay
+                if target_ts > now:
+                    sleep_for = target_ts - now
+                    self._last_request_by_host[host] = target_ts
+                else:
+                    self._last_request_by_host[host] = now
+            else:
+                self._last_request_by_host[host] = now
+
+        if sleep_for > 0:
+            time.sleep(sleep_for)
 
     def request(
         self,
@@ -119,15 +175,18 @@ class ThrottledHttpClient:
         extra_headers: dict[str, str] | None = None,
         client: httpx.Client | None = None,
         allow_429_no_retry: bool = False,
+        min_delay: float | None = None,
+        max_delay: float | None = None,
     ) -> httpx.Response:
         active_client = client or self._client
         merged_headers = dict(headers or {})
         if extra_headers:
             merged_headers.update(extra_headers)
+        host = urllib.parse.urlparse(url).netloc or "play.google.com"
 
         last_err: Exception | None = None
         for attempt in range(self.cfg.max_retries + 1):
-            self.wait_slot(consume_budget=True)
+            self.wait_slot(consume_budget=True, host=host, min_delay=min_delay, max_delay=max_delay)
             try:
                 resp = active_client.request(
                     method,

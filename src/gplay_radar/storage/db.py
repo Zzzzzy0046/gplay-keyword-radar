@@ -66,6 +66,11 @@ CREATE TABLE IF NOT EXISTS apps_cache (
     summary TEXT DEFAULT '',
     updated_ts INTEGER,
     fetched_at TEXT NOT NULL,
+    contains_ads INTEGER,
+    offers_iap INTEGER,
+    iap_price_range TEXT DEFAULT '',
+    is_free INTEGER,
+    reviews_count INTEGER,
     PRIMARY KEY (app_id, country, lang)
 );
 
@@ -120,6 +125,14 @@ CREATE TABLE IF NOT EXISTS keyword_scores (
 );
 CREATE INDEX IF NOT EXISTS idx_scores_date
     ON keyword_scores (country, lang, run_date, total_score DESC);
+
+CREATE TABLE IF NOT EXISTS keyword_translations (
+    keyword TEXT NOT NULL,
+    src_lang TEXT NOT NULL,
+    zh_text TEXT NOT NULL,
+    updated_at TEXT NOT NULL,
+    PRIMARY KEY (keyword, src_lang)
+);
 """
 
 
@@ -135,6 +148,185 @@ def connect_db(db_path: str | Path) -> sqlite3.Connection:
     return conn
 
 
+_APPS_CACHE_MIGRATIONS: list[tuple[str, str]] = [
+    ("contains_ads", "INTEGER"),
+    ("offers_iap", "INTEGER"),
+    ("iap_price_range", "TEXT DEFAULT ''"),
+    ("is_free", "INTEGER"),
+    ("reviews_count", "INTEGER"),
+]
+
+
+def _migrate_schema(conn: sqlite3.Connection) -> None:
+    """Safely add new columns to pre-existing SQLite databases without data loss."""
+    existing_cols = {
+        row[1] for row in conn.execute("PRAGMA table_info(apps_cache)").fetchall()
+    }
+    for col_name, col_def in _APPS_CACHE_MIGRATIONS:
+        if col_name not in existing_cols:
+            conn.execute(f"ALTER TABLE apps_cache ADD COLUMN {col_name} {col_def}")
+
+
 def init_db(conn: sqlite3.Connection) -> None:
     conn.executescript(SCHEMA_SQL)
+    _migrate_schema(conn)
     conn.commit()
+
+
+_SNAPSHOT_TABLES = (
+    "suggest_snapshots",
+    "chart_snapshots",
+    "serp_snapshots",
+    "trends_snapshots",
+    "keyword_scores",
+)
+
+
+def merge_sqlite_dbs(
+    target_db_path: str | Path,
+    source_db_paths: list[str | Path],
+) -> dict[str, int]:
+    """Safely merge multiple parallel-shard SQLite databases into one target database.
+
+    - Preserves fresher `apps_cache` and `keyword_translations` rows via timestamp upsert.
+    - Uses `runs` diff detection so each shard overwrites only the `(run_date, country, lang)`
+      scopes it actually executed, while preserving untouched markets from other shards.
+    """
+    target_path = Path(target_db_path)
+    target_conn = connect_db(target_path)
+    init_db(target_conn)
+
+    target_resolved = target_path.resolve() if str(target_db_path) != ":memory:" else None
+    stats: dict[str, int] = {"sources_merged": 0, "new_runs": 0, "rows_written": 0}
+
+    try:
+        for raw_src in source_db_paths:
+            src_path = Path(raw_src)
+            if not src_path.exists() or src_path.stat().st_size == 0:
+                continue
+            if target_resolved is not None and src_path.resolve() == target_resolved:
+                continue
+
+            target_conn.execute("ATTACH DATABASE ? AS src", (str(src_path),))
+            try:
+                src_tables = {
+                    r[0]
+                    for r in target_conn.execute(
+                        "SELECT name FROM src.sqlite_master WHERE type='table'"
+                    ).fetchall()
+                }
+
+                new_scopes: list[tuple[str, str, str]] = []
+                src_has_runs = False
+                if "runs" in src_tables:
+                    src_has_runs = (
+                        target_conn.execute("SELECT COUNT(*) FROM src.runs").fetchone()[0] > 0
+                    )
+                    new_scope_rows = target_conn.execute(
+                        """
+                        SELECT DISTINCT run_date, country, lang
+                        FROM src.runs
+                        WHERE run_id NOT IN (SELECT run_id FROM main.runs)
+                        """
+                    ).fetchall()
+                    new_scopes = [(r[0], r[1], r[2]) for r in new_scope_rows]
+
+                    runs_cols = _common_columns(target_conn, "runs")
+                    if runs_cols:
+                        col_sql = ", ".join(runs_cols)
+                        cur = target_conn.execute(
+                            f"INSERT OR REPLACE INTO main.runs ({col_sql}) SELECT {col_sql} FROM src.runs"
+                        )
+                        stats["new_runs"] += len(new_scopes)
+                        stats["rows_written"] += max(cur.rowcount, 0)
+
+                # Merge snapshot tables safely without letting stale baseline copies clobber fresh shards
+                for tbl in _SNAPSHOT_TABLES:
+                    if tbl not in src_tables:
+                        continue
+                    cols = _common_columns(target_conn, tbl)
+                    if not cols:
+                        continue
+                    col_sql = ", ".join(cols)
+                    if new_scopes:
+                        cur = target_conn.execute(
+                            f"INSERT OR IGNORE INTO main.{tbl} ({col_sql}) SELECT {col_sql} FROM src.{tbl}"
+                        )
+                        stats["rows_written"] += max(cur.rowcount, 0)
+                        for r_date, ctry, lng in new_scopes:
+                            cur2 = target_conn.execute(
+                                f"""
+                                INSERT OR REPLACE INTO main.{tbl} ({col_sql})
+                                SELECT {col_sql} FROM src.{tbl}
+                                WHERE run_date = ? AND country = ? AND lang = ?
+                                """,
+                                (r_date, ctry, lng),
+                            )
+                            stats["rows_written"] += max(cur2.rowcount, 0)
+                    elif not src_has_runs:
+                        cur = target_conn.execute(
+                            f"INSERT OR REPLACE INTO main.{tbl} ({col_sql}) SELECT {col_sql} FROM src.{tbl}"
+                        )
+                        stats["rows_written"] += max(cur.rowcount, 0)
+                    else:
+                        cur = target_conn.execute(
+                            f"INSERT OR IGNORE INTO main.{tbl} ({col_sql}) SELECT {col_sql} FROM src.{tbl}"
+                        )
+                        stats["rows_written"] += max(cur.rowcount, 0)
+
+                # Merge apps_cache keeping the freshest fetched_at (and populated monetization fields)
+                if "apps_cache" in src_tables:
+                    cols = _common_columns(target_conn, "apps_cache")
+                    pk_cols = {"app_id", "country", "lang"}
+                    update_cols = [c for c in cols if c not in pk_cols]
+                    if cols and update_cols:
+                        col_sql = ", ".join(cols)
+                        set_sql = ", ".join(f"{c} = excluded.{c}" for c in update_cols)
+                        where_sql = (
+                            "excluded.fetched_at > apps_cache.fetched_at "
+                            "OR (excluded.fetched_at = apps_cache.fetched_at "
+                            "AND (excluded.contains_ads IS NOT NULL OR apps_cache.contains_ads IS NULL))"
+                            if "contains_ads" in cols
+                            else "excluded.fetched_at >= apps_cache.fetched_at"
+                        )
+                        cur = target_conn.execute(
+                            f"""
+                            INSERT INTO main.apps_cache ({col_sql})
+                            SELECT {col_sql} FROM src.apps_cache WHERE 1=1
+                            ON CONFLICT(app_id, country, lang) DO UPDATE SET {set_sql}
+                            WHERE {where_sql}
+                            """
+                        )
+                        stats["rows_written"] += max(cur.rowcount, 0)
+
+                # Merge permanent keyword translation gloss cache
+                if "keyword_translations" in src_tables:
+                    cols = _common_columns(target_conn, "keyword_translations")
+                    if {"keyword", "src_lang", "zh_text", "updated_at"}.issubset(set(cols)):
+                        cur = target_conn.execute(
+                            """
+                            INSERT INTO main.keyword_translations (keyword, src_lang, zh_text, updated_at)
+                            SELECT keyword, src_lang, zh_text, updated_at FROM src.keyword_translations WHERE 1=1
+                            ON CONFLICT(keyword, src_lang) DO UPDATE SET
+                                zh_text = excluded.zh_text,
+                                updated_at = excluded.updated_at
+                            WHERE excluded.updated_at >= keyword_translations.updated_at
+                            """
+                        )
+                        stats["rows_written"] += max(cur.rowcount, 0)
+
+                target_conn.commit()
+                stats["sources_merged"] += 1
+            finally:
+                target_conn.commit()
+                target_conn.execute("DETACH DATABASE src")
+    finally:
+        target_conn.close()
+
+    return stats
+
+
+def _common_columns(conn: sqlite3.Connection, table_name: str) -> list[str]:
+    main_cols = [r[1] for r in conn.execute(f"PRAGMA main.table_info({table_name})").fetchall()]
+    src_cols = {r[1] for r in conn.execute(f"PRAGMA src.table_info({table_name})").fetchall()}
+    return [c for c in main_cols if c in src_cols]
