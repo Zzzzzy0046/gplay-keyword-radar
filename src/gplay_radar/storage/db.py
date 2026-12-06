@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import sqlite3
+from datetime import date, timedelta
 from pathlib import Path
 
 SCHEMA_SQL = """
@@ -330,3 +331,92 @@ def _common_columns(conn: sqlite3.Connection, table_name: str) -> list[str]:
     main_cols = [r[1] for r in conn.execute(f"PRAGMA main.table_info({table_name})").fetchall()]
     src_cols = {r[1] for r in conn.execute(f"PRAGMA src.table_info({table_name})").fetchall()}
     return [c for c in main_cols if c in src_cols]
+
+
+def prune_sqlite_db(
+    db_path: str | Path,
+    *,
+    ref_date: date | None = None,
+    keep_chart_days: int = 14,
+    keep_serp_days: int = 14,
+    keep_suggest_days: int = 21,
+    keep_trends_days: int = 30,
+    keep_app_cache_days: int = 30,
+    keep_scores_days: int = 90,
+    vacuum: bool = True,
+) -> dict[str, int]:
+    """Prune expired raw snapshots, clear historical chart descriptions, and compact SQLite DB."""
+    path = Path(db_path)
+    is_memory = str(db_path) == ":memory:"
+    size_before = path.stat().st_size if (not is_memory and path.exists()) else 0
+
+    conn = connect_db(db_path)
+    init_db(conn)
+    anchor = ref_date or date.today()
+    anchor_str = anchor.isoformat()
+
+    stats: dict[str, int] = {
+        "descriptions_cleared": 0,
+        "rows_deleted": 0,
+        "size_before_bytes": size_before,
+        "size_after_bytes": size_before,
+    }
+
+    try:
+        # 1) Strip unused chart descriptions (only latest day English[:220] is ever read)
+        cur = conn.execute(
+            """
+            UPDATE chart_snapshots
+            SET description = ''
+            WHERE description != '' AND (run_date < ? OR lang != 'en')
+            """,
+            (anchor_str,),
+        )
+        stats["descriptions_cleared"] += max(cur.rowcount, 0)
+        cur2 = conn.execute(
+            """
+            UPDATE chart_snapshots
+            SET description = SUBSTR(description, 1, 220)
+            WHERE run_date >= ? AND lang = 'en' AND LENGTH(description) > 220
+            """,
+            (anchor_str,),
+        )
+        stats["descriptions_cleared"] += max(cur2.rowcount, 0)
+
+        # 2) Rolling retention across snapshot tables (keep keyword_translations permanently)
+        retention_rules: list[tuple[str, str, int]] = [
+            ("chart_snapshots", "run_date", keep_chart_days),
+            ("serp_snapshots", "run_date", keep_serp_days),
+            ("suggest_snapshots", "run_date", keep_suggest_days),
+            ("trends_snapshots", "run_date", keep_trends_days),
+            ("keyword_scores", "run_date", keep_scores_days),
+            ("runs", "run_date", keep_scores_days),
+        ]
+        for tbl, col, keep_days in retention_rules:
+            if keep_days <= 0:
+                continue
+            cutoff = (anchor - timedelta(days=keep_days - 1)).isoformat()
+            dcur = conn.execute(f"DELETE FROM {tbl} WHERE {col} < ?", (cutoff,))
+            stats["rows_deleted"] += max(dcur.rowcount, 0)
+
+        if keep_app_cache_days > 0:
+            cache_cutoff = (anchor - timedelta(days=keep_app_cache_days - 1)).isoformat()
+            dcur = conn.execute(
+                "DELETE FROM apps_cache WHERE SUBSTR(fetched_at, 1, 10) < ?",
+                (cache_cutoff,),
+            )
+            stats["rows_deleted"] += max(dcur.rowcount, 0)
+
+        conn.commit()
+
+        if not is_memory:
+            conn.execute("PRAGMA wal_checkpoint(TRUNCATE);")
+            if vacuum:
+                conn.execute("VACUUM;")
+                conn.execute("PRAGMA wal_checkpoint(TRUNCATE);")
+    finally:
+        conn.close()
+
+    if not is_memory and path.exists():
+        stats["size_after_bytes"] = path.stat().st_size
+    return stats

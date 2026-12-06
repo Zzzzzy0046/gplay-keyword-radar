@@ -15,9 +15,11 @@ from gplay_radar.collectors.trends import TrendsCollector, parse_trends_multilin
 from gplay_radar.config import NetworkConfig, ScoringConfig
 from gplay_radar.models import (
     AppDetailRecord,
+    ChartAppRecord,
     KeywordCandidate,
     MarketConfig,
     SerpAppRecord,
+    SuggestRecord,
     TrendsRecord,
 )
 from gplay_radar.pipeline.diff import cluster_keyword_candidates
@@ -28,7 +30,7 @@ from gplay_radar.reporting.dashboard import build_dashboard_payload, render_html
 from gplay_radar.reporting.dingtalk import build_dingtalk_global_payload
 from gplay_radar.reporting.markdown import render_daily_report, render_inspect_card
 from gplay_radar.reporting.zh_labels import clean_price_range_zh, evaluate_opportunity_verdict
-from gplay_radar.storage.db import connect_db, init_db, merge_sqlite_dbs
+from gplay_radar.storage.db import connect_db, init_db, merge_sqlite_dbs, prune_sqlite_db
 from gplay_radar.storage.repository import RadarRepository
 
 
@@ -506,6 +508,75 @@ class TestOptimizations(unittest.TestCase):
             self.assertEqual(sorted(removed), ["2026-11-10.html", "2026-11-15.html"])
             remaining = sorted(p.name for p in d.glob("*.html"))
             self.assertEqual(remaining, ["2026-11-16.html", "2026-11-29.html", "index.html"])
+
+    def test_prune_sqlite_db_trims_descriptions_and_enforces_retention(self) -> None:
+        cfg = ScoringConfig()
+        with tempfile.TemporaryDirectory() as tmp:
+            db_path = Path(tmp) / "radar.db"
+            conn = connect_db(db_path)
+            init_db(conn)
+            repo = RadarRepository(conn)
+
+            long_desc = "Identify coins fast " * 30  # >500 chars
+            # Non-English chart batch must strip description on write; English caps at 220 chars
+            repo.save_chart_batch(
+                "2026-12-06", "us", "en",
+                [ChartAppRecord("TOOLS", "topselling_free", 1, "com.en", "EnApp", "Dev", "100K+", 100_000, 4.5, long_desc)],
+            )
+            repo.save_chart_batch(
+                "2026-12-06", "br", "pt",
+                [ChartAppRecord("TOOLS", "topselling_free", 1, "com.br", "BrApp", "Dev", "100K+", 100_000, 4.5, long_desc)],
+            )
+            # Yesterday English chart & expired 20-day-old chart
+            repo.save_chart_batch(
+                "2026-12-05", "us", "en",
+                [ChartAppRecord("TOOLS", "topselling_free", 1, "com.en", "EnApp", "Dev", "100K+", 100_000, 4.5, long_desc)],
+            )
+            repo.save_chart_batch(
+                "2026-11-10", "us", "en",
+                [ChartAppRecord("TOOLS", "topselling_free", 1, "com.old", "OldApp", "Dev", "100K+", 100_000, 4.5, long_desc)],
+            )
+            # Expired vs retained suggest & translations & apps_cache
+            repo.save_suggest_batch("2026-11-01", "us", "en", [SuggestRecord("s", "old sug", 1, "g")])
+            repo.save_suggest_batch("2026-12-01", "us", "en", [SuggestRecord("s", "new sug", 1, "g")])
+            old_det = _app(1, "com.oldcache", "OldCache", "Dev", 10_000, 100)[1]
+            old_det.fetched_at = "2026-10-01T00:00:00+00:00"
+            repo.save_app_detail(old_det)
+            fresh_det = _app(1, "com.freshcache", "FreshCache", "Dev", 10_000, 100)[1]
+            fresh_det.fetched_at = "2026-12-05T00:00:00+00:00"
+            repo.save_app_detail(fresh_det)
+            repo.save_translations({"coin identifier": "硬币识别"}, "en")
+            # 100-day old score vs recent score
+            s_old = score_keyword(KeywordCandidate("old"), [_app(1, "com.a", "A", "D", 100_000, 100)[0]], {}, None, run_date="2026-08-01", country="us", lang="en", run_mode="diff", scoring_cfg=cfg)
+            s_new = score_keyword(KeywordCandidate("new"), [_app(1, "com.a", "A", "D", 100_000, 100)[0]], {}, None, run_date="2026-12-06", country="us", lang="en", run_mode="diff", scoring_cfg=cfg)
+            repo.save_keyword_scores([s_old, s_new])
+            conn.close()
+
+            stats = prune_sqlite_db(db_path, ref_date=date(2026, 12, 6))
+            self.assertGreaterEqual(stats["descriptions_cleared"], 1)
+            self.assertGreaterEqual(stats["rows_deleted"], 4)
+
+            c2 = connect_db(db_path)
+            r2 = RadarRepository(c2)
+            # Today's US description preserved (<=220); BR empty; yesterday US cleared; 2026-11-10 deleted
+            us_today = r2.get_charts_for_date("2026-12-06", "us", "en")
+            self.assertEqual(len(us_today), 1)
+            self.assertLessEqual(len(us_today[0].description), 220)
+            self.assertTrue(len(us_today[0].description) > 0)
+            br_today = r2.get_charts_for_date("2026-12-06", "br", "pt")
+            self.assertEqual(br_today[0].description, "")
+            us_yest = r2.get_charts_for_date("2026-12-05", "us", "en")
+            self.assertEqual(us_yest[0].description, "")
+            self.assertEqual(r2.get_charts_for_date("2026-11-10", "us", "en"), [])
+            # Suggest, cache, scores, and permanent translations verified
+            self.assertEqual(r2.get_suggest_for_date("2026-11-01", "us", "en"), [])
+            self.assertEqual(len(r2.get_suggest_for_date("2026-12-01", "us", "en")), 1)
+            self.assertIsNone(r2.get_cached_app("com.oldcache", "us", "en", ttl_days=365, ref_date=date(2026, 12, 6)))
+            self.assertIsNotNone(r2.get_cached_app("com.freshcache", "us", "en", ttl_days=30, ref_date=date(2026, 12, 6)))
+            self.assertEqual(r2.get_scores_for_date_all_markets("2026-08-01"), [])
+            self.assertEqual(len(r2.get_scores_for_date_all_markets("2026-12-06")), 1)
+            self.assertEqual(r2.get_translations(["coin identifier"], "en"), {"coin identifier": "硬币识别"})
+            c2.close()
 
 
 if __name__ == "__main__":

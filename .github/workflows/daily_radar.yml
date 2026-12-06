@@ -91,8 +91,14 @@ jobs:
           mkdir -p data/reports/daily
           if git ls-remote --exit-code --heads origin data >/dev/null 2>&1; then
             git fetch origin data --depth=1
-            git show origin/data:data/radar.db > data/radar.db || true
-            echo "Restored radar.db ($(stat -c%s data/radar.db 2>/dev/null || echo 0) bytes)"
+            if git show origin/data:data/radar.db.gz > data/radar.db.gz 2>/dev/null && [ -s data/radar.db.gz ]; then
+              gzip -df data/radar.db.gz
+              echo "Restored radar.db from radar.db.gz ($(stat -c%s data/radar.db 2>/dev/null || echo 0) bytes)"
+            else
+              rm -f data/radar.db.gz
+              git show origin/data:data/radar.db > data/radar.db 2>/dev/null || true
+              echo "Restored legacy radar.db ($(stat -c%s data/radar.db 2>/dev/null || echo 0) bytes)"
+            fi
           else
             echo "No existing data branch found; starting fresh baseline DB."
           fi
@@ -157,7 +163,14 @@ jobs:
           mkdir -p data/reports/daily data/reports/weekly data/reports/dashboard
           if git ls-remote --exit-code --heads origin data >/dev/null 2>&1; then
             git fetch origin data --depth=1
-            git show origin/data:data/radar.db > data/radar.db || true
+            if git show origin/data:data/radar.db.gz > data/radar.db.gz 2>/dev/null && [ -s data/radar.db.gz ]; then
+              gzip -df data/radar.db.gz
+              echo "Restored baseline radar.db from radar.db.gz ($(stat -c%s data/radar.db 2>/dev/null || echo 0) bytes)"
+            else
+              rm -f data/radar.db.gz
+              git show origin/data:data/radar.db > data/radar.db 2>/dev/null || true
+              echo "Restored legacy baseline radar.db ($(stat -c%s data/radar.db 2>/dev/null || echo 0) bytes)"
+            fi
           fi
 
       - name: Download all completed shard artifacts
@@ -205,10 +218,15 @@ jobs:
           echo "Running: gplay-radar run publish $PUB_ARGS"
           gplay-radar run publish $PUB_ARGS
 
-      - name: Compact SQLite DB
+      - name: Prune, compact & gzip SQLite DB
+        env:
+          TZ: Asia/Shanghai
         run: |
-          python -c "import sqlite3; c=sqlite3.connect('data/radar.db'); c.execute('PRAGMA wal_checkpoint(TRUNCATE);'); c.execute('VACUUM;'); c.close()"
+          TODAY=$(date +%Y-%m-%d)
+          gplay-radar prune-db --db data/radar.db --date "$TODAY"
           rm -f data/radar.db-wal data/radar.db-shm
+          gzip -6 -c data/radar.db > data/radar.db.gz
+          echo "DB sizes: raw=$(stat -c%s data/radar.db) bytes | gz=$(stat -c%s data/radar.db.gz) bytes"
 
       - name: Publish Step Summary (DingTalk preview + Global Summary)
         env:
@@ -253,7 +271,8 @@ jobs:
           fi
 
           mkdir -p "$WORKTREE_DIR/data/reports"
-          cp -f data/radar.db "$WORKTREE_DIR/data/radar.db"
+          cp -f data/radar.db.gz "$WORKTREE_DIR/data/radar.db.gz"
+          rm -f "$WORKTREE_DIR/data/radar.db"
           cp -rf data/reports/* "$WORKTREE_DIR/data/reports/" 2>/dev/null || true
 
           # Keep latest index.html + rolling 14 days of dated HTML snapshots to prevent repo bloat
@@ -287,8 +306,9 @@ jobs:
           HTML
 
           cd "$WORKTREE_DIR"
+          git rm -f --ignore-unmatch data/radar.db
           git add -A data/reports/dashboard
-          git add -f .nojekyll index.html data/radar.db data/reports
+          git add -f .nojekyll index.html data/radar.db.gz data/reports
           if ! git diff --cached --quiet; then
             git commit -m "data: daily 24-market snapshot, dashboard & reports for ${TODAY}"
             git push origin HEAD:refs/heads/data

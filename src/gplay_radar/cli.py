@@ -15,7 +15,7 @@ from gplay_radar.collectors.trends import TrendsCollector
 from gplay_radar.config import load_config
 from gplay_radar.pipeline.runner import RadarPipeline
 from gplay_radar.reporting.markdown import render_inspect_card
-from gplay_radar.storage.db import connect_db, init_db, merge_sqlite_dbs
+from gplay_radar.storage.db import connect_db, init_db, merge_sqlite_dbs, prune_sqlite_db
 
 
 def _setup_logging(verbose: bool) -> None:
@@ -100,6 +100,16 @@ def main(argv: list[str] | None = None) -> int:
     merge_p.add_argument("--target", required=True, help="Target SQLite DB path")
     merge_p.add_argument("sources", nargs="+", help="Source shard SQLite DB path(s)")
 
+    prune_p = sub.add_parser("prune-db", help="Prune expired snapshots, trim chart descriptions, and vacuum SQLite DB")
+    prune_p.add_argument("--db", help="SQLite DB path (defaults to storage.db_path in config.yaml)")
+    prune_p.add_argument("--date", help="Reference date (YYYY-MM-DD, defaults to today)")
+    prune_p.add_argument("--chart-days", type=int, default=14, help="Days to retain chart_snapshots (default: 14)")
+    prune_p.add_argument("--serp-days", type=int, default=14, help="Days to retain serp_snapshots (default: 14)")
+    prune_p.add_argument("--suggest-days", type=int, default=21, help="Days to retain suggest_snapshots (default: 21)")
+    prune_p.add_argument("--trends-days", type=int, default=30, help="Days to retain trends_snapshots (default: 30)")
+    prune_p.add_argument("--cache-days", type=int, default=30, help="Days to retain apps_cache (default: 30)")
+    prune_p.add_argument("--scores-days", type=int, default=90, help="Days to retain keyword_scores & runs (default: 90)")
+
     run_parser = sub.add_parser("run", help="Run daily or weekly monitoring pipeline")
     run_sub = run_parser.add_subparsers(dest="run_type", required=True)
 
@@ -155,6 +165,26 @@ def main(argv: list[str] | None = None) -> int:
         print(
             f"Merged {stats['sources_merged']} shard DB(s) into {args.target} "
             f"(new_runs={stats['new_runs']}, rows_written={stats['rows_written']})"
+        )
+        return 0
+    if args.command == "prune-db":
+        target_db = Path(args.db) if args.db else load_config(config_path).storage.db_path
+        ref_date = date.fromisoformat(args.date) if args.date else None
+        stats = prune_sqlite_db(
+            target_db,
+            ref_date=ref_date,
+            keep_chart_days=args.chart_days,
+            keep_serp_days=args.serp_days,
+            keep_suggest_days=args.suggest_days,
+            keep_trends_days=args.trends_days,
+            keep_app_cache_days=args.cache_days,
+            keep_scores_days=args.scores_days,
+        )
+        mb_before = stats["size_before_bytes"] / (1024 * 1024)
+        mb_after = stats["size_after_bytes"] / (1024 * 1024)
+        print(
+            f"Pruned {target_db}: descriptions_cleared={stats['descriptions_cleared']}, "
+            f"rows_deleted={stats['rows_deleted']}, size={mb_before:.2f}MB -> {mb_after:.2f}MB"
         )
         return 0
 

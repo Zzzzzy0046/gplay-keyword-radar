@@ -194,7 +194,7 @@ class RadarRepository:
                     r.installs_str,
                     r.min_installs,
                     r.score,
-                    r.description,
+                    (r.description[:220] if (lang or "").lower() == "en" else ""),
                 )
                 for r in records
             ],
