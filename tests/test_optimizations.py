@@ -29,7 +29,7 @@ from gplay_radar.pipeline.scoring import detect_brand_keyword, score_keyword
 from gplay_radar.reporting.dashboard import build_dashboard_payload, render_html_dashboard
 from gplay_radar.reporting.dingtalk import build_dingtalk_global_payload
 from gplay_radar.reporting.markdown import render_daily_report, render_inspect_card
-from gplay_radar.reporting.zh_labels import clean_price_range_zh, evaluate_opportunity_verdict
+from gplay_radar.reporting.zh_labels import clean_price_range_zh, evaluate_opportunity_verdict, polish_zh_gloss
 from gplay_radar.storage.db import connect_db, init_db, merge_sqlite_dbs, prune_sqlite_db
 from gplay_radar.storage.repository import RadarRepository
 
@@ -429,6 +429,23 @@ class TestOptimizations(unittest.TestCase):
         self.assertIn("btnExportCsv", html)
         self.assertIn("btnCopyPitch", html)
         self.assertIn("buildOnePagePitchCard", html)
+        self.assertIn("spotlightGrid", html)
+        self.assertIn("verdictPills", html)
+        self.assertIn("countrySelect", html)
+        self.assertIn("btnToggleQuadrant", html)
+        self.assertIn("buildDisplayRows", html)
+
+    def test_polish_zh_gloss_fixes_app_store_mistranslations(self) -> None:
+        self.assertEqual(polish_zh_gloss("watch cash", "手表现金"), "看片赚现金")
+        self.assertEqual(polish_zh_gloss("watch mini series", "手表迷你系列"), "看迷你短剧")
+        # Legitimate smartwatch terms must NOT be mangled
+        self.assertEqual(polish_zh_gloss("smart watch face", "智能手表表盘"), "智能手表表盘")
+        self.assertEqual(polish_zh_gloss("ai hairstyle", "艾发型"), "AI 发型")
+        self.assertEqual(polish_zh_gloss("ai dance generator", "人工智能舞蹈发生器"), "AI 舞蹈生成器")
+        self.assertEqual(polish_zh_gloss("love reels", "爱情卷轴"), "爱情短剧")
+        self.assertEqual(polish_zh_gloss("config skin ml", "配置皮肤ml"), "配置皮肤无尽对决(MLBB)")
+        self.assertEqual(polish_zh_gloss("gps tracker", "全球定位系统跟踪器"), "GPS 跟踪器")
+        self.assertEqual(polish_zh_gloss("blood pressure tracker", "血压跟踪器"), "血压记录")
 
     def test_merge_sqlite_dbs_preserves_shards_and_freshest_cache(self) -> None:
         cfg = ScoringConfig()

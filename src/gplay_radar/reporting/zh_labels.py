@@ -120,6 +120,65 @@ _PRICE_NOISE_RE = re.compile(
     flags=re.IGNORECASE,
 )
 
+_AI_WORD_RE = re.compile(r"\bai\b", flags=re.IGNORECASE)
+_ML_WORD_RE = re.compile(r"\bml\b", flags=re.IGNORECASE)
+_WATCH_DEVICE_TERMS = ("smartwatch", "smart watch", "apple watch", "watch face", "watchface", "wear os", "garmin")
+_WATCH_VERB_CONTEXT = (
+    "cash", "earn", "money", "reward", "paid", "drama", "series", "video",
+    "movie", "reel", "short", "tv", "live", "anime", "film", "episode",
+)
+_HEALTH_TRACKER_CONTEXT = (
+    "blood", "pressure", "glucose", "sugar", "heart", "sleep", "calorie",
+    "period", "habit", "weight", "fasting", "step", "water", "mood", "bmi",
+)
+
+
+def polish_zh_gloss(keyword: str, zh_gloss: str) -> str:
+    """Apply conservative App-domain post-processing to fix common machine-translation traps."""
+    zh = (zh_gloss or "").strip()
+    if not zh:
+        return ""
+    kw_l = (keyword or "").lower().strip()
+
+    # 1) 'watch ...' verb context mistranslated as '手表' (preserve legitimate smartwatch terms)
+    if "watch" in kw_l and not any(t in kw_l for t in _WATCH_DEVICE_TERMS):
+        if "手表现金" in zh:
+            zh = zh.replace("手表现金", "看片赚现金")
+        elif "手表迷你系列" in zh:
+            zh = zh.replace("手表迷你系列", "看迷你短剧")
+        elif kw_l.startswith("watch ") and zh.startswith("手表") and any(t in kw_l for t in _WATCH_VERB_CONTEXT):
+            zh = "看" + zh[2:]
+
+    # 2) 'ai' mistranslated as '艾' or overly verbose '人工智能'
+    if _AI_WORD_RE.search(kw_l):
+        if zh.startswith("艾") and len(zh) >= 2 and ("\u4e00" <= zh[1] <= "\u9fff"):
+            zh = "AI " + zh[1:]
+        zh = zh.replace("人工智能", "AI ")
+
+    # 3) 'reels' mistranslated literally as '卷轴'
+    if "reel" in kw_l and "卷轴" in zh:
+        zh = zh.replace("卷轴", "短剧")
+
+    # 4) 'generator' mistranslated as '发生器'
+    if "generator" in kw_l and "发生器" in zh:
+        zh = zh.replace("发生器", "生成器")
+
+    # 5) 'gps' verbose translation
+    if "gps" in kw_l and "全球定位系统" in zh:
+        zh = zh.replace("全球定位系统", "GPS ")
+
+    # 6) Mobile Legends skin config abbreviation 'ml'
+    if "skin" in kw_l and _ML_WORD_RE.search(kw_l):
+        zh = re.sub(r"(?i)(?<![a-z])ml(?![a-z])", "无尽对决(MLBB)", zh)
+
+    # 7) Health/wellness 'tracker' -> '记录' instead of '跟踪器'
+    if "跟踪器" in zh and any(t in kw_l for t in _HEALTH_TRACKER_CONTEXT):
+        zh = zh.replace("跟踪器", "记录")
+
+    # Normalize redundant spaces around ASCII tags
+    zh = re.sub(r"\s{2,}", " ", zh).strip()
+    return zh
+
 
 def market_name_zh(country: str, lang: str = "", fallback_label: str = "") -> str:
     c = (country or "").lower()
@@ -267,7 +326,7 @@ def format_monetization_fit_zh(mon_fit: str | None) -> str:
 
 
 def format_keyword_with_zh(keyword: str, zh_gloss: str = "", *, bold: bool = False) -> str:
-    gloss = (zh_gloss or "").strip()
+    gloss = polish_zh_gloss(keyword, zh_gloss)
     kw_part = f"**{keyword}**" if bold else keyword
     if gloss and gloss.lower() != keyword.lower():
         return f"{kw_part}（{gloss}）"

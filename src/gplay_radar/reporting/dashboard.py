@@ -25,6 +25,7 @@ from gplay_radar.reporting.zh_labels import (
     market_ecpm_tier,
     market_name_zh,
     market_tier_sort_key,
+    polish_zh_gloss,
     region_name_zh,
 )
 
@@ -120,6 +121,8 @@ def build_dashboard_payload(
 
         m_cfg = markets_map.get(s.country)
         reg_code = (m_cfg.region if m_cfg and m_cfg.region else "other").lower()
+        clean_gloss = polish_zh_gloss(s.keyword, str(s.signals.get("zh_gloss") or ""))
+
         opportunities.append(
             {
                 "id": f"{s.country}_{idx}",
@@ -133,7 +136,7 @@ def build_dashboard_payload(
                 "ecpm_tier_zh": ECPM_TIER_ZH.get(tier_code, tier_code),
                 "run_mode": s.run_mode,
                 "keyword": s.keyword,
-                "zh_gloss": str(s.signals.get("zh_gloss") or ""),
+                "zh_gloss": clean_gloss,
                 "is_brand": s.is_brand,
                 "brand_reason": s.brand_reason,
                 "verdict_key": v_key,
@@ -290,13 +293,18 @@ def build_dashboard_payload(
         max_s = round(max(i.total_score for i in items), 1)
         latest = items[-1]
         badge, advice = evaluate_opportunity_verdict(latest)
-        zh_gloss = next((i.signals.get("zh_gloss", "") for i in reversed(items) if i.signals.get("zh_gloss")), "")
+        raw_gloss = next((i.signals.get("zh_gloss", "") for i in reversed(items) if i.signals.get("zh_gloss")), "")
+        zh_gloss = polish_zh_gloss(kw, str(raw_gloss))
         mon_raw = str(latest.signals.get("monetization_fit") or "待补齐")
         tier_code = market_ecpm_tier(country, markets_map)
+        m_cfg = markets_map.get(country)
+        reg_code = (m_cfg.region if m_cfg and m_cfg.region else "other").lower()
         weekly_rows.append(
             {
                 "country": country,
                 "country_zh": country_short_zh(country),
+                "region": reg_code,
+                "region_zh": region_name_zh(reg_code),
                 "ecpm_tier": tier_code,
                 "keyword": kw,
                 "zh_gloss": zh_gloss,
@@ -339,24 +347,24 @@ _HTML_TEMPLATE = r"""<!DOCTYPE html>
 <title>Google Play 选品决策看板 — __RUN_DATE__</title>
 <style>
   :root {
-    --bg: #F4F1EA;
-    --bg-dot: #DDD7C9;
-    --surface: #FDFCF8;
-    --surface-2: #EDE8DC;
-    --surface-hover: #F7F3E8;
-    --border: #DCD5C6;
-    --border-strong: #BEB5A2;
+    --bg: #F5F2EB;
+    --bg-dot: #E2DCCE;
+    --surface: #FDFCF9;
+    --surface-2: #F0ECE1;
+    --surface-hover: #F8F4EA;
+    --border: #DFD9CB;
+    --border-strong: #C5BCA9;
     --ink: #171614;
-    --ink-2: #524E46;
-    --ink-3: #868074;
+    --ink-2: #4E4A42;
+    --ink-3: #837D71;
     --accent: #D94E28;
     --accent-soft: #FCECE7;
     --go: #0C7A5B;
-    --go-bg: #E3F4EE;
-    --warn: #AD6408;
-    --warn-bg: #FDF2DC;
-    --stop: #BF3628;
-    --stop-bg: #FCE9E6;
+    --go-bg: #E2F4ED;
+    --warn: #A86007;
+    --warn-bg: #FCF1DA;
+    --stop: #BC3527;
+    --stop-bg: #FBE9E7;
     --sub: #2457A6;
     --sub-bg: #E7EFFB;
     --font-serif: "Songti SC", "Noto Serif SC", Georgia, "Times New Roman", serif;
@@ -370,8 +378,8 @@ _HTML_TEMPLATE = r"""<!DOCTYPE html>
     font-family: var(--font-sans);
     color: var(--ink);
     background-color: var(--bg);
-    background-image: radial-gradient(var(--bg-dot) 1px, transparent 1px);
-    background-size: 20px 20px;
+    background-image: radial-gradient(var(--bg-dot) 0.9px, transparent 0.9px);
+    background-size: 22px 22px;
     line-height: 1.5;
     -webkit-font-smoothing: antialiased;
   }
@@ -380,27 +388,28 @@ _HTML_TEMPLATE = r"""<!DOCTYPE html>
   .masthead {
     position: sticky;
     top: 0;
-    z-index: 40;
-    background: rgba(253, 252, 248, 0.94);
+    z-index: 50;
+    background: rgba(253, 252, 249, 0.96);
     backdrop-filter: blur(10px);
     border-bottom: 1.5px solid var(--ink);
-    padding: 12px 24px;
+    padding: 10px 24px;
     display: flex;
     align-items: center;
     justify-content: space-between;
-    gap: 16px;
+    gap: 14px;
     flex-wrap: wrap;
   }
 
   .brand {
     display: flex;
     align-items: baseline;
-    gap: 12px;
+    gap: 10px;
+    flex-wrap: wrap;
   }
 
   .brand-title {
     font-family: var(--font-serif);
-    font-size: 20px;
+    font-size: 19px;
     font-weight: 800;
     letter-spacing: -0.02em;
     color: var(--ink);
@@ -408,9 +417,9 @@ _HTML_TEMPLATE = r"""<!DOCTYPE html>
 
   .brand-date {
     font-family: var(--font-mono);
-    font-size: 12px;
-    font-weight: 600;
-    padding: 2px 8px;
+    font-size: 11px;
+    font-weight: 700;
+    padding: 2px 7px;
     background: var(--ink);
     color: var(--surface);
     border-radius: 3px;
@@ -424,7 +433,7 @@ _HTML_TEMPLATE = r"""<!DOCTYPE html>
   .nav-group {
     display: flex;
     align-items: center;
-    gap: 8px;
+    gap: 7px;
     flex-wrap: wrap;
   }
 
@@ -433,33 +442,23 @@ _HTML_TEMPLATE = r"""<!DOCTYPE html>
     background: var(--surface);
     color: var(--ink-2);
     font-family: var(--font-sans);
-    font-size: 13px;
+    font-size: 12.5px;
     font-weight: 600;
-    padding: 7px 14px;
+    padding: 6px 12px;
     border-radius: 4px;
     cursor: pointer;
     transition: all 0.14s ease;
   }
 
-  .tab-btn:hover {
-    border-color: var(--ink);
-    color: var(--ink);
-  }
+  .tab-btn:hover { border-color: var(--ink); color: var(--ink); }
+  .tab-btn.active { background: var(--ink); color: var(--surface); border-color: var(--ink); }
 
-  .tab-btn.active {
-    background: var(--ink);
-    color: var(--surface);
-    border-color: var(--ink);
-  }
-
-  .search-wrap {
-    position: relative;
-  }
+  .search-wrap { position: relative; }
 
   .search-input {
-    width: 240px;
-    padding: 7px 28px 7px 11px;
-    font-size: 13px;
+    width: 225px;
+    padding: 6px 26px 6px 10px;
+    font-size: 12.5px;
     font-family: var(--font-sans);
     border: 1px solid var(--border-strong);
     border-radius: 4px;
@@ -476,7 +475,7 @@ _HTML_TEMPLATE = r"""<!DOCTYPE html>
 
   .search-kbd {
     position: absolute;
-    right: 8px;
+    right: 7px;
     top: 50%;
     transform: translateY(-50%);
     font-family: var(--font-mono);
@@ -492,68 +491,172 @@ _HTML_TEMPLATE = r"""<!DOCTYPE html>
   .container {
     max-width: 1580px;
     margin: 0 auto;
-    padding: 18px 24px 48px;
+    padding: 14px 24px 48px;
   }
 
-  /* Editorial KPI Strip */
-  .kpi-strip {
+  /* Compact 1-Line Editorial KPI Bar */
+  .kpi-bar {
     display: grid;
     grid-template-columns: repeat(4, 1fr);
     background: var(--surface);
     border: 1px solid var(--border);
-    border-top: 3px solid var(--ink);
-    margin-bottom: 16px;
-    animation: fadeSlide 0.35s ease both;
+    border-top: 2.5px solid var(--ink);
+    margin-bottom: 12px;
   }
 
   .kpi-cell {
-    padding: 14px 18px;
+    padding: 9px 15px;
     border-right: 1px solid var(--border);
     display: flex;
-    flex-direction: column;
-    gap: 3px;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 10px;
+    min-width: 0;
   }
 
   .kpi-cell:last-child { border-right: none; }
 
+  .kpi-left { min-width: 0; }
+
   .kpi-label {
     font-size: 11px;
     font-weight: 700;
-    letter-spacing: 0.04em;
-    text-transform: uppercase;
     color: var(--ink-3);
+    letter-spacing: 0.02em;
   }
-
-  .kpi-value {
-    font-family: var(--font-mono);
-    font-size: 28px;
-    font-weight: 700;
-    letter-spacing: -0.03em;
-    color: var(--ink);
-    font-variant-numeric: tabular-nums;
-    line-height: 1.15;
-  }
-
-  .kpi-value.go { color: var(--go); }
-  .kpi-value.accent { color: var(--accent); }
 
   .kpi-sub {
-    font-size: 12px;
+    font-size: 11px;
     color: var(--ink-2);
     white-space: nowrap;
     overflow: hidden;
     text-overflow: ellipsis;
   }
 
-  /* Filter Toolbar */
+  .kpi-value {
+    font-family: var(--font-mono);
+    font-size: 22px;
+    font-weight: 800;
+    letter-spacing: -0.03em;
+    color: var(--ink);
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+  }
+
+  .kpi-value.go { color: var(--go); }
+  .kpi-value.accent { color: var(--accent); }
+
+  /* 30-Second Top 3 Executive Spotlight */
+  .spotlight-section {
+    margin-bottom: 12px;
+  }
+
+  .spotlight-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    margin-bottom: 7px;
+  }
+
+  .spotlight-kicker {
+    font-size: 12px;
+    font-weight: 800;
+    color: var(--ink);
+    display: flex;
+    align-items: center;
+    gap: 6px;
+  }
+
+  .spotlight-grid {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 10px;
+  }
+
+  .spot-card {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-left: 3.5px solid var(--go);
+    padding: 10px 13px;
+    cursor: pointer;
+    transition: transform 0.12s ease, border-color 0.12s ease, box-shadow 0.12s ease;
+    display: flex;
+    flex-direction: column;
+    gap: 5px;
+  }
+
+  .spot-card:hover {
+    border-color: var(--ink);
+    border-left-color: var(--accent);
+    transform: translateY(-1px);
+    box-shadow: 0 3px 10px rgba(23, 22, 20, 0.07);
+  }
+
+  .spot-card.active {
+    background: var(--accent-soft);
+    border-color: var(--accent);
+    border-left-color: var(--accent);
+  }
+
+  .spot-top {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+  }
+
+  .spot-market {
+    font-size: 11px;
+    font-weight: 700;
+    color: var(--ink-2);
+    font-family: var(--font-mono);
+  }
+
+  .spot-score {
+    font-family: var(--font-mono);
+    font-size: 16px;
+    font-weight: 800;
+    color: var(--go);
+  }
+
+  .spot-title {
+    font-size: 14.5px;
+    font-weight: 800;
+    color: var(--ink);
+    line-height: 1.25;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  .spot-kw {
+    font-family: var(--font-mono);
+    font-size: 11.5px;
+    color: var(--ink-3);
+    font-weight: 500;
+    margin-left: 6px;
+  }
+
+  .spot-meta {
+    font-size: 11.5px;
+    color: var(--ink-2);
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex-wrap: wrap;
+  }
+
+  .spot-meta strong { color: var(--ink); font-family: var(--font-mono); }
+
+  /* Ultra-Compact 2-Row Filter Bar */
   .filter-bar {
     background: var(--surface);
     border: 1px solid var(--border);
-    padding: 12px 16px;
-    margin-bottom: 16px;
+    padding: 9px 14px;
+    margin-bottom: 14px;
     display: flex;
     flex-direction: column;
-    gap: 10px;
+    gap: 8px;
   }
 
   .filter-row {
@@ -567,7 +670,7 @@ _HTML_TEMPLATE = r"""<!DOCTYPE html>
   .pill-group {
     display: flex;
     align-items: center;
-    gap: 6px;
+    gap: 5px;
     flex-wrap: wrap;
   }
 
@@ -575,14 +678,21 @@ _HTML_TEMPLATE = r"""<!DOCTYPE html>
     font-size: 11px;
     font-weight: 700;
     color: var(--ink-3);
-    margin-right: 4px;
-    text-transform: uppercase;
+    margin-right: 2px;
+    white-space: nowrap;
+  }
+
+  .divider-v {
+    width: 1px;
+    height: 16px;
+    background: var(--border-strong);
+    margin: 0 4px;
   }
 
   .pill {
     font-size: 12px;
     font-weight: 600;
-    padding: 4px 10px;
+    padding: 4px 9px;
     border-radius: 3px;
     border: 1px solid var(--border);
     background: var(--bg);
@@ -591,34 +701,20 @@ _HTML_TEMPLATE = r"""<!DOCTYPE html>
     transition: all 0.12s;
     display: inline-flex;
     align-items: center;
-    gap: 5px;
+    gap: 4px;
+    white-space: nowrap;
   }
 
   .pill:hover { border-color: var(--ink); color: var(--ink); }
+  .pill.active { background: var(--ink); color: var(--surface); border-color: var(--ink); }
+  .pill.toggle-on { background: var(--go-bg); color: var(--go); border-color: var(--go); }
+  .pill .cnt { font-family: var(--font-mono); font-size: 10.5px; opacity: 0.78; }
 
-  .pill.active {
-    background: var(--ink);
-    color: var(--surface);
-    border-color: var(--ink);
-  }
-
-  .pill.toggle-on {
-    background: var(--go-bg);
-    color: var(--go);
-    border-color: var(--go);
-  }
-
-  .pill .cnt {
-    font-family: var(--font-mono);
-    font-size: 10px;
-    opacity: 0.78;
-  }
-
-  .sort-select {
+  .sort-select, .country-select {
     font-size: 12px;
     font-family: var(--font-sans);
     font-weight: 600;
-    padding: 5px 10px;
+    padding: 4px 8px;
     border: 1px solid var(--border-strong);
     border-radius: 4px;
     background: var(--surface);
@@ -626,11 +722,26 @@ _HTML_TEMPLATE = r"""<!DOCTYPE html>
     cursor: pointer;
   }
 
+  .country-select { max-width: 190px; }
+
+  .ghost-btn {
+    background: transparent;
+    border: none;
+    font-size: 12px;
+    font-weight: 600;
+    color: var(--ink-2);
+    cursor: pointer;
+    padding: 2px 6px;
+    border-radius: 3px;
+  }
+
+  .ghost-btn:hover { background: var(--surface-2); color: var(--ink); }
+
   /* Main Asymmetric Workspace */
   .workspace {
     display: grid;
-    grid-template-columns: minmax(0, 1.48fr) minmax(380px, 1fr);
-    gap: 18px;
+    grid-template-columns: minmax(0, 1.42fr) minmax(390px, 1fr);
+    gap: 16px;
     align-items: start;
   }
 
@@ -641,18 +752,18 @@ _HTML_TEMPLATE = r"""<!DOCTYPE html>
   }
 
   .panel-header {
-    padding: 11px 16px;
+    padding: 9px 14px;
     border-bottom: 1px solid var(--border);
     background: var(--surface-2);
     display: flex;
     align-items: center;
     justify-content: space-between;
-    gap: 12px;
+    gap: 10px;
     flex-wrap: wrap;
   }
 
   .panel-title {
-    font-size: 13px;
+    font-size: 12.5px;
     font-weight: 700;
     color: var(--ink);
     display: flex;
@@ -663,15 +774,15 @@ _HTML_TEMPLATE = r"""<!DOCTYPE html>
   .legend {
     display: flex;
     align-items: center;
-    gap: 12px;
+    gap: 10px;
     font-size: 11px;
     color: var(--ink-2);
     flex-wrap: wrap;
   }
 
   .legend-dot {
-    width: 9px;
-    height: 9px;
+    width: 8px;
+    height: 8px;
     border-radius: 50%;
     display: inline-block;
     margin-right: 4px;
@@ -681,12 +792,12 @@ _HTML_TEMPLATE = r"""<!DOCTYPE html>
   /* Quadrant Chart */
   .quadrant-wrap {
     position: relative;
-    padding: 10px 14px 12px;
+    padding: 8px 12px 10px;
   }
 
   .quadrant-svg {
     width: 100%;
-    height: 310px;
+    height: 270px;
     display: block;
     user-select: none;
   }
@@ -696,7 +807,7 @@ _HTML_TEMPLATE = r"""<!DOCTYPE html>
     transition: opacity 0.14s, stroke-width 0.14s;
   }
 
-  .q-bubble:hover { opacity: 1 !important; stroke-width: 2.5 !important; }
+  .q-bubble:hover { opacity: 1 !important; stroke-width: 2.4 !important; }
 
   .q-tooltip {
     position: absolute;
@@ -713,14 +824,9 @@ _HTML_TEMPLATE = r"""<!DOCTYPE html>
     display: none;
   }
 
-  /* Ledger Table */
-  .ledger-wrap {
-    margin-top: 16px;
-  }
-
-  .table-scroll {
-    overflow-x: auto;
-  }
+  /* De-cluttered 5-Column Ledger Table */
+  .ledger-wrap { margin-top: 12px; }
+  .table-scroll { overflow-x: auto; }
 
   table {
     width: 100%;
@@ -733,14 +839,14 @@ _HTML_TEMPLATE = r"""<!DOCTYPE html>
     font-size: 11px;
     font-weight: 700;
     color: var(--ink-3);
-    padding: 9px 12px;
+    padding: 8px 11px;
     border-bottom: 1.5px solid var(--border-strong);
     background: var(--surface);
     white-space: nowrap;
   }
 
   td {
-    padding: 10px 12px;
+    padding: 10px 11px;
     border-bottom: 1px solid var(--border);
     vertical-align: middle;
   }
@@ -748,30 +854,104 @@ _HTML_TEMPLATE = r"""<!DOCTYPE html>
   tr.opp-row {
     cursor: pointer;
     transition: background 0.1s;
-    border-left: 3px solid transparent;
+    border-left: 3.5px solid transparent;
   }
+
+  tr.opp-row.v-go { border-left-color: var(--go); }
+  tr.opp-row.v-warn { border-left-color: #D49B42; }
+  tr.opp-row.v-stop { border-left-color: #D8A9A4; }
+  tr.opp-row.v-brand { border-left-color: var(--border-strong); }
 
   tr.opp-row:hover { background: var(--surface-hover); }
 
   tr.opp-row.selected {
     background: var(--accent-soft);
-    border-left: 3px solid var(--accent);
+    border-left-color: var(--accent) !important;
   }
 
-  .kw-main {
+  .score-box {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 4px;
+    min-width: 62px;
+  }
+
+  .score-pill {
+    font-family: var(--font-mono);
+    font-size: 14px;
+    font-weight: 800;
+    padding: 1px 7px;
+    border-radius: 3px;
+    font-variant-numeric: tabular-nums;
+  }
+
+  .score-pill.go { background: var(--go-bg); color: var(--go); }
+  .score-pill.warn { background: var(--warn-bg); color: var(--warn); }
+  .score-pill.stop { background: var(--stop-bg); color: var(--stop); }
+  .score-pill.brand { background: var(--surface-2); color: var(--ink-2); }
+
+  .mini-stack {
+    display: flex;
+    height: 4px;
+    width: 56px;
+    background: var(--surface-2);
+    border-radius: 2px;
+    overflow: hidden;
+  }
+
+  .ms-m { background: #D97724; }
+  .ms-e { background: #0C7A5B; }
+  .ms-t { background: #2457A6; }
+
+  /* Chinese-First Keyword Cell */
+  .kw-primary {
+    font-size: 14px;
     font-weight: 700;
     color: var(--ink);
     display: flex;
     align-items: center;
     gap: 6px;
     flex-wrap: wrap;
+    line-height: 1.3;
   }
 
-  .kw-gloss {
-    font-size: 12px;
-    color: var(--ink-2);
+  .kw-raw {
+    font-family: var(--font-mono);
+    font-size: 11.5px;
+    color: var(--ink-3);
     margin-top: 2px;
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    flex-wrap: wrap;
   }
+
+  .multi-chip {
+    font-size: 10.5px;
+    font-weight: 700;
+    background: var(--sub-bg);
+    color: var(--sub);
+    padding: 1px 6px;
+    border-radius: 3px;
+    white-space: nowrap;
+  }
+
+  .mkt-main { font-weight: 700; font-size: 13px; color: var(--ink); white-space: nowrap; }
+  .mkt-sub { font-size: 11px; color: var(--ink-3); font-family: var(--font-mono); white-space: nowrap; }
+
+  .vel-main { font-family: var(--font-mono); font-size: 12.5px; font-weight: 700; color: var(--ink); white-space: nowrap; }
+  .vel-main.fast { color: var(--go); }
+  .mon-sub { font-size: 11.5px; margin-top: 2px; white-space: nowrap; }
+  .mon-sub.d7 { color: var(--go); font-weight: 600; }
+  .mon-sub.sub { color: var(--sub); font-weight: 600; }
+  .mon-sub.muted { color: var(--ink-3); }
+
+  .signal-cell { font-size: 11.5px; line-height: 1.4; min-width: 110px; }
+  .sig-up { color: var(--go); font-weight: 700; }
+  .sig-down { color: var(--warn); font-weight: 600; }
+  .sig-risk { color: var(--stop); font-weight: 600; }
+  .sig-muted { color: var(--border-strong); }
 
   .badge {
     display: inline-flex;
@@ -791,7 +971,7 @@ _HTML_TEMPLATE = r"""<!DOCTYPE html>
   .badge.sub { background: var(--sub-bg); color: var(--sub); }
   .badge.tier {
     font-family: var(--font-mono);
-    font-size: 10px;
+    font-size: 10.5px;
     background: var(--surface-2);
     color: var(--ink-2);
     border: 1px solid var(--border);
@@ -802,35 +982,9 @@ _HTML_TEMPLATE = r"""<!DOCTYPE html>
     font-size: 10px;
     background: var(--surface-2);
     color: var(--ink-2);
-    padding: 1px 5px;
+    padding: 0 5px;
     border-radius: 3px;
   }
-
-  .score-cell {
-    font-family: var(--font-mono);
-    font-variant-numeric: tabular-nums;
-    min-width: 82px;
-  }
-
-  .score-num {
-    font-size: 15px;
-    font-weight: 700;
-    color: var(--ink);
-  }
-
-  .mini-stack {
-    display: flex;
-    height: 5px;
-    width: 68px;
-    background: var(--surface-2);
-    border-radius: 2px;
-    overflow: hidden;
-    margin-top: 4px;
-  }
-
-  .ms-m { background: #D97724; }
-  .ms-e { background: #0C7A5B; }
-  .ms-t { background: #2457A6; }
 
   .mono {
     font-family: var(--font-mono);
@@ -840,15 +994,47 @@ _HTML_TEMPLATE = r"""<!DOCTYPE html>
   /* Sticky Right Decision Inspector */
   .inspector {
     position: sticky;
-    top: 72px;
-    max-height: calc(100vh - 90px);
+    top: 64px;
+    max-height: calc(100vh - 78px);
     overflow-y: auto;
   }
 
+  .country-switcher {
+    padding: 8px 16px;
+    background: var(--sub-bg);
+    border-bottom: 1px solid #CCDDF5;
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    flex-wrap: wrap;
+  }
+
+  .cs-label {
+    font-size: 11px;
+    font-weight: 700;
+    color: var(--sub);
+    margin-right: 2px;
+  }
+
+  .cs-btn {
+    font-size: 11.5px;
+    font-weight: 600;
+    padding: 2px 8px;
+    border-radius: 3px;
+    border: 1px solid #B8D0F0;
+    background: var(--surface);
+    color: var(--sub);
+    cursor: pointer;
+    font-family: var(--font-sans);
+  }
+
+  .cs-btn:hover { border-color: var(--sub); }
+  .cs-btn.active { background: var(--sub); color: #fff; border-color: var(--sub); }
+
   .insp-top {
-    padding: 16px 18px;
+    padding: 14px 16px;
     border-bottom: 1px solid var(--border);
-    background: linear-gradient(180deg, #F8F5EC 0%, #FDFCF8 100%);
+    background: linear-gradient(180deg, #F8F5EC 0%, #FDFCF9 100%);
   }
 
   .insp-meta {
@@ -862,58 +1048,60 @@ _HTML_TEMPLATE = r"""<!DOCTYPE html>
 
   .insp-kw {
     font-family: var(--font-serif);
-    font-size: 22px;
+    font-size: 21px;
     font-weight: 800;
     color: var(--ink);
-    line-height: 1.2;
+    line-height: 1.25;
   }
 
   .insp-gloss {
-    font-size: 14px;
-    color: var(--ink-2);
-    margin-top: 3px;
+    font-family: var(--font-mono);
+    font-size: 12.5px;
+    color: var(--ink-3);
+    margin-top: 2px;
+  }
+
+  .advice-box {
+    margin-top: 10px;
+    background: var(--surface-2);
+    border-left: 3.5px solid var(--accent);
+    padding: 9px 12px;
+    font-size: 13px;
+    line-height: 1.55;
+    color: var(--ink);
   }
 
   .insp-score-row {
     display: flex;
-    align-items: flex-end;
+    align-items: center;
     justify-content: space-between;
-    gap: 16px;
-    margin-top: 12px;
+    gap: 14px;
+    margin-top: 11px;
   }
 
   .insp-big-score {
     font-family: var(--font-mono);
-    font-size: 38px;
+    font-size: 32px;
     font-weight: 800;
     line-height: 1;
     color: var(--ink);
   }
 
-  .insp-big-score small {
-    font-size: 13px;
-    font-weight: 600;
-    color: var(--ink-3);
-  }
+  .insp-big-score small { font-size: 12px; font-weight: 600; color: var(--ink-3); }
 
-  .sub-bars {
-    flex: 1;
-    display: flex;
-    flex-direction: column;
-    gap: 5px;
-  }
+  .sub-bars { flex: 1; display: flex; flex-direction: column; gap: 4px; }
 
   .bar-line {
     display: grid;
-    grid-template-columns: 54px 1fr 44px;
+    grid-template-columns: 50px 1fr 40px;
     align-items: center;
-    gap: 8px;
+    gap: 7px;
     font-size: 11px;
     color: var(--ink-2);
   }
 
   .bar-track {
-    height: 7px;
+    height: 6px;
     background: var(--surface-2);
     border-radius: 2px;
     overflow: hidden;
@@ -922,80 +1110,75 @@ _HTML_TEMPLATE = r"""<!DOCTYPE html>
   .bar-fill { height: 100%; border-radius: 2px; }
 
   .insp-body {
-    padding: 16px 18px;
+    padding: 14px 16px;
     display: flex;
     flex-direction: column;
-    gap: 16px;
-  }
-
-  .advice-box {
-    background: var(--surface-2);
-    border-left: 3.5px solid var(--accent);
-    padding: 10px 13px;
-    font-size: 13px;
-    line-height: 1.55;
-    color: var(--ink);
+    gap: 14px;
   }
 
   .section-kicker {
     font-size: 11px;
     font-weight: 700;
-    letter-spacing: 0.05em;
+    letter-spacing: 0.04em;
     color: var(--ink-3);
-    text-transform: uppercase;
-    margin-bottom: 8px;
+    margin-bottom: 7px;
     display: flex;
     align-items: center;
     justify-content: space-between;
   }
 
+  .stat-trio {
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+    gap: 8px;
+  }
+
+  .stat-mini {
+    border: 1px solid var(--border);
+    background: var(--bg);
+    padding: 7px 9px;
+  }
+
+  .stat-mini-lbl { font-size: 10.5px; color: var(--ink-3); font-weight: 600; }
+  .stat-mini-val { font-family: var(--font-mono); font-size: 15px; font-weight: 800; color: var(--ink); margin-top: 1px; }
+
   .mon-grid {
     display: grid;
     grid-template-columns: 1fr 1fr;
-    gap: 10px;
+    gap: 8px;
   }
 
   .mon-card {
     border: 1px solid var(--border);
-    padding: 9px 11px;
+    padding: 8px 10px;
     background: var(--surface);
   }
 
   .mon-card-top {
     display: flex;
     justify-content: space-between;
-    font-size: 12px;
+    font-size: 11.5px;
     font-weight: 700;
-    margin-bottom: 5px;
+    margin-bottom: 4px;
   }
 
-  .metric-pills {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 6px;
-  }
-
-  .metric-pill {
-    font-size: 11px;
+  .trends-inline {
+    font-size: 11.5px;
+    color: var(--ink-3);
     background: var(--bg);
-    border: 1px solid var(--border);
-    padding: 3px 8px;
-    border-radius: 3px;
-    color: var(--ink-2);
+    border: 1px dashed var(--border);
+    padding: 6px 10px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
   }
-
-  .metric-pill strong { color: var(--ink); font-family: var(--font-mono); }
 
   /* Competitor Cards inside Inspector */
-  .comp-list {
-    display: flex;
-    flex-direction: column;
-    gap: 8px;
-  }
+  .comp-list { display: flex; flex-direction: column; gap: 7px; }
 
   .comp-item {
     border: 1px solid var(--border);
-    padding: 10px 12px;
+    padding: 9px 11px;
     background: var(--surface);
     transition: border-color 0.12s;
   }
@@ -1017,24 +1200,19 @@ _HTML_TEMPLATE = r"""<!DOCTYPE html>
   }
 
   .comp-title:hover { color: var(--accent); text-decoration: underline; }
-
-  .comp-dev {
-    font-size: 11px;
-    color: var(--ink-3);
-    margin-top: 1px;
-  }
+  .comp-dev { font-size: 11px; color: var(--ink-3); margin-top: 1px; }
 
   .comp-stats {
     display: flex;
     align-items: center;
     gap: 8px;
-    margin-top: 7px;
+    margin-top: 6px;
     flex-wrap: wrap;
     font-size: 11px;
   }
 
   .vel-bar-wrap {
-    margin-top: 6px;
+    margin-top: 5px;
     display: flex;
     align-items: center;
     gap: 8px;
@@ -1044,7 +1222,7 @@ _HTML_TEMPLATE = r"""<!DOCTYPE html>
 
   .vel-track {
     flex: 1;
-    height: 6px;
+    height: 5px;
     background: var(--surface-2);
     border-radius: 2px;
     overflow: hidden;
@@ -1061,6 +1239,7 @@ _HTML_TEMPLATE = r"""<!DOCTYPE html>
     font-weight: 700;
     padding: 1px 6px;
     border-radius: 3px;
+    white-space: nowrap;
   }
 
   .age-fresh { background: var(--go-bg); color: var(--go); }
@@ -1073,11 +1252,7 @@ _HTML_TEMPLATE = r"""<!DOCTYPE html>
     background: var(--bg);
   }
 
-  .variant-chips {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 5px;
-  }
+  .variant-chips { display: flex; flex-wrap: wrap; gap: 5px; }
 
   .v-chip {
     font-family: var(--font-mono);
@@ -1088,11 +1263,7 @@ _HTML_TEMPLATE = r"""<!DOCTYPE html>
     border-radius: 3px;
   }
 
-  .risk-strip {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 6px;
-  }
+  .risk-strip { display: flex; flex-wrap: wrap; gap: 6px; }
 
   .risk-badge {
     font-size: 11px;
@@ -1124,7 +1295,7 @@ _HTML_TEMPLATE = r"""<!DOCTYPE html>
     font-family: var(--font-sans);
     font-size: 12px;
     font-weight: 700;
-    padding: 6px 11px;
+    padding: 5px 10px;
     border-radius: 4px;
     cursor: pointer;
     transition: all 0.14s ease;
@@ -1152,14 +1323,6 @@ _HTML_TEMPLATE = r"""<!DOCTYPE html>
     color: var(--surface);
   }
 
-  .insp-actions {
-    display: flex;
-    align-items: center;
-    gap: 8px;
-    margin-top: 12px;
-    flex-wrap: wrap;
-  }
-
   .toast {
     position: fixed;
     right: 24px;
@@ -1179,10 +1342,7 @@ _HTML_TEMPLATE = r"""<!DOCTYPE html>
     transition: opacity 0.2s ease, transform 0.2s ease;
   }
 
-  .toast.show {
-    opacity: 1;
-    transform: translateY(0);
-  }
+  .toast.show { opacity: 1; transform: translateY(0); }
 
   .empty-state {
     padding: 36px 20px;
@@ -1191,16 +1351,12 @@ _HTML_TEMPLATE = r"""<!DOCTYPE html>
     font-size: 13px;
   }
 
-  @keyframes fadeSlide {
-    from { opacity: 0; transform: translateY(6px); }
-    to { opacity: 1; transform: translateY(0); }
-  }
-
-  @media (max-width: 1100px) {
+  @media (max-width: 1120px) {
     .workspace { grid-template-columns: 1fr; }
     .inspector { position: static; max-height: none; }
-    .kpi-strip { grid-template-columns: repeat(2, 1fr); }
+    .kpi-bar { grid-template-columns: repeat(2, 1fr); }
     .kpi-cell { border-bottom: 1px solid var(--border); }
+    .spotlight-grid { grid-template-columns: 1fr; }
   }
 </style>
 </head>
@@ -1212,105 +1368,108 @@ _HTML_TEMPLATE = r"""<!DOCTYPE html>
       <span class="brand-sub" id="metaSub">零成本多国买量与广告变现选品终端</span>
     </div>
     <div class="nav-group">
-      <button class="tab-btn active" data-tab="matrix">🎯 选品决策矩阵</button>
-      <button class="tab-btn" data-tab="horses">🌍 跨国起量黑马</button>
-      <button class="tab-btn" data-tab="weekly">📈 7天持续趋势</button>
-      <button class="action-btn" id="btnCopyBrief" title="复制当前筛选 Top 5 晨会汇报摘要到剪贴板">📋 复制晨会摘要</button>
+      <button class="tab-btn active" data-tab="matrix">🎯 选品矩阵</button>
+      <button class="tab-btn" data-tab="horses">🌍 跨国黑马</button>
+      <button class="tab-btn" data-tab="weekly">📈 7天趋势</button>
+      <button class="action-btn" id="btnCopyBrief" title="复制当前筛选 Top 5 晨会汇报摘要">📋 复制晨会摘要</button>
       <div class="search-wrap">
-        <input id="globalSearch" class="search-input" type="text" placeholder="搜索关键词 / 中文译意 / 应用名..." />
+        <input id="globalSearch" class="search-input" type="text" placeholder="搜索中文 / 英文词 / 应用名..." />
         <span class="search-kbd">/</span>
       </div>
     </div>
   </header>
 
   <main class="container">
-    <section class="kpi-strip" id="kpiStrip"></section>
+    <section class="kpi-bar" id="kpiStrip"></section>
 
     <!-- TAB 1: DECISION MATRIX -->
     <section id="tab-matrix">
+      <!-- 30-Second Executive Top 3 Spotlight -->
+      <div class="spotlight-section" id="spotlightSection">
+        <div class="spotlight-head">
+          <div class="spotlight-kicker">
+            <span>⚡ 今日 30 秒必看 Top 3（优先 D7 变现友好 · 点击直达右侧竞品拆解）</span>
+          </div>
+          <button class="ghost-btn" id="btnToggleSpotlight">▾ 收起推荐</button>
+        </div>
+        <div class="spotlight-grid" id="spotlightGrid"></div>
+      </div>
+
+      <!-- Ultra-Compact 2-Row Filter Bar -->
       <div class="filter-bar">
         <div class="filter-row">
-          <div class="pill-group" id="regionPills">
-            <span class="filter-title">大区分布</span>
-          </div>
+          <div class="pill-group" id="verdictPills"></div>
           <div class="pill-group">
             <span class="filter-title">排序</span>
             <select id="sortSelect" class="sort-select">
               <option value="score">综合评分（高→低）</option>
+              <option value="vel">新包最高流速（高→低）</option>
               <option value="entry">竞争可切入度（高→低）</option>
-              <option value="vel">新包最高日均流速（高→低）</option>
-              <option value="cluster">词群覆盖规模（高→低）</option>
-              <option value="trends">Google Trends 涨幅（高→低）</option>
+              <option value="countries">跨国共现国数（高→低）</option>
+              <option value="trends">Trends 涨幅（高→低）</option>
             </select>
             <button class="action-btn" id="btnExportCsv" title="导出当前筛选明细表（Excel / WPS 中文直开）">📥 导出 CSV</button>
           </div>
         </div>
+
         <div class="filter-row">
-          <div class="pill-group" id="tierPills">
-            <span class="filter-title">eCPM 梯队</span>
-          </div>
-        </div>
-        <div class="filter-row">
-          <div class="pill-group" id="countryPills">
-            <span class="filter-title">国家市场</span>
-          </div>
-        </div>
-        <div class="filter-row">
-          <div class="pill-group" id="quickToggles">
-            <span class="filter-title">决策快筛</span>
-            <button class="pill" id="togD7">💰 只看 D7 友好（广告/混合）</button>
-            <button class="pill" id="togNoRisk">🛡️ 隐藏红线/慢回本风险</button>
-            <button class="pill" id="togNew">🚀 只看近一年有活新包</button>
-            <button class="pill" id="togBrand">🏷️ 显示品牌观察词</button>
-            <button class="pill" id="btnReset">↺ 重置筛选</button>
+          <div class="pill-group">
+            <div class="pill-group" id="regionPills"></div>
+            <span class="divider-v"></span>
+            <div class="pill-group" id="tierPills"></div>
+            <span class="divider-v"></span>
+            <select id="countrySelect" class="country-select" title="按单个国家细筛"></select>
           </div>
           <div class="brand-sub" id="filterCountLabel"></div>
+        </div>
+
+        <!-- Contextual Country Pills (auto-shown only when a single region is selected) -->
+        <div class="filter-row hidden" id="countryPillsRow">
+          <div class="pill-group" id="countryPills"></div>
         </div>
       </div>
 
       <div class="workspace">
         <div>
-          <!-- 2D Opportunity Quadrant -->
+          <!-- Collapsible 2D Opportunity Quadrant -->
           <div class="panel">
             <div class="panel-header">
               <div class="panel-title">
-                <span>机会象限分布图（点击气泡立即拆解竞品）</span>
+                <span>机会象限图（默认聚焦高价值机会 · 防重叠标签）</span>
+                <button class="ghost-btn" id="btnToggleQuadrant">▾ 收起</button>
               </div>
               <div class="legend">
-                <span><i class="legend-dot" style="background:#0C7A5B"></i>优先深挖 / D7友好</span>
+                <span><i class="legend-dot" style="background:#0C7A5B"></i>优先深挖</span>
                 <span><i class="legend-dot" style="background:#AD6408"></i>谨慎评估</span>
                 <span><i class="legend-dot" style="background:#2457A6"></i>重订阅慢回本</span>
-                <span><i class="legend-dot" style="background:#BF3628"></i>暂不建议 / 红线</span>
-                <span>气泡大小 = 词群规模</span>
+                <span><i class="legend-dot" style="background:#BF3628"></i>暂不建议/风险</span>
               </div>
             </div>
-            <div class="quadrant-wrap">
-              <svg id="quadrantSvg" class="quadrant-svg" viewBox="0 0 760 310"></svg>
+            <div class="quadrant-wrap" id="quadrantWrap">
+              <svg id="quadrantSvg" class="quadrant-svg" viewBox="0 0 760 270"></svg>
               <div id="qTooltip" class="q-tooltip"></div>
             </div>
           </div>
 
-          <!-- Decision Ledger Table -->
+          <!-- Clean 5-Column Decision Table -->
           <div class="panel ledger-wrap">
             <div class="panel-header">
-              <div class="panel-title">选品机会明细表（支持键盘 ↑ ↓ 切换右侧拆解）</div>
+              <div class="panel-title">选品机会清单（键盘 ↑ ↓ 快速翻阅右侧拆解）</div>
               <div class="legend">
-                <span><i class="legend-dot" style="background:#D97724"></i>热度(40)</span>
-                <span><i class="legend-dot" style="background:#0C7A5B"></i>可切入(45)</span>
-                <span><i class="legend-dot" style="background:#2457A6"></i>趋势(15)</span>
+                <span><i class="legend-dot" style="background:#D97724"></i>热度</span>
+                <span><i class="legend-dot" style="background:#0C7A5B"></i>可切入</span>
+                <span><i class="legend-dot" style="background:#2457A6"></i>趋势</span>
               </div>
             </div>
             <div class="table-scroll">
               <table>
                 <thead>
                   <tr>
-                    <th>评估</th>
-                    <th>市场</th>
-                    <th>关键词（中文译意）</th>
-                    <th>综合分</th>
-                    <th>变现结构</th>
-                    <th>新包最高流速</th>
-                    <th>趋势 / 风险</th>
+                    <th>评分</th>
+                    <th>选品方向（中文译意 · 原词）</th>
+                    <th>核心市场</th>
+                    <th>新包流速与变现</th>
+                    <th>趋势 / 预警</th>
                   </tr>
                 </thead>
                 <tbody id="oppTableBody"></tbody>
@@ -1319,7 +1478,7 @@ _HTML_TEMPLATE = r"""<!DOCTYPE html>
           </div>
         </div>
 
-        <!-- Sticky Right Inspector -->
+        <!-- Sticky Conclusion-First Right Inspector -->
         <aside class="panel inspector" id="inspectorPanel"></aside>
       </div>
     </section>
@@ -1331,13 +1490,11 @@ _HTML_TEMPLATE = r"""<!DOCTYPE html>
           <div class="pill-group" id="horseMinCountries">
             <span class="filter-title">跨国覆盖</span>
             <button class="pill active" data-min="2">≥ 2 国</button>
-            <button class="pill" data-min="3">≥ 3 国</button>
             <button class="pill" data-min="5">≥ 5 国</button>
-            <button class="pill" data-min="8">≥ 8 国</button>
+            <button class="pill" data-min="10">≥ 10 国</button>
+            <button class="pill" data-min="15">≥ 15 国</button>
           </div>
-          <div class="pill-group" id="horseCategoryPills">
-            <span class="filter-title">品类</span>
-          </div>
+          <div class="pill-group" id="horseCategoryPills"></div>
           <div class="pill-group" id="horseCollPills">
             <span class="filter-title">榜单</span>
             <button class="pill active" data-coll="ALL">全部</button>
@@ -1372,8 +1529,9 @@ _HTML_TEMPLATE = r"""<!DOCTYPE html>
     <section id="tab-weekly" class="hidden">
       <div class="filter-bar">
         <div class="filter-row">
-          <div class="pill-group" id="weeklyCountryPills">
+          <div class="pill-group">
             <span class="filter-title">国家筛选</span>
+            <select id="weeklyCountrySelect" class="country-select"></select>
           </div>
           <div class="pill-group">
             <button class="pill" id="weeklyMultiDay">🔥 只看多日连续上榜（≥2天）</button>
@@ -1390,12 +1548,11 @@ _HTML_TEMPLATE = r"""<!DOCTYPE html>
           <table>
             <thead>
               <tr>
-                <th>评估</th>
+                <th>评分</th>
                 <th>市场</th>
-                <th>关键词（中文译意）</th>
-                <th>周综合分</th>
+                <th>选品方向（中文译意 · 原词）</th>
                 <th>上榜天数</th>
-                <th>近 7 日分数走势</th>
+                <th>近 7 日走势</th>
                 <th>日均 / 峰值</th>
                 <th>变现结构</th>
               </tr>
@@ -1413,18 +1570,21 @@ _HTML_TEMPLATE = r"""<!DOCTYPE html>
   (function () {
     const DATA = JSON.parse(document.getElementById("radar-data").textContent);
 
+    const NOISE_TRENDS = new Set(["趋势接口限流", "搜索量偏低", "波动稀疏/低量", "暂无数据", "未开启/已跳过"]);
+
     const state = {
       tab: "matrix",
+      verdictMode: "actionable", // actionable (🟢+🟡) | go (🟢) | d7clean | all
+      groupByKeyword: true,
+      showBrand: false,
       region: "ALL",
       tier: "ALL",
       country: "ALL",
-      onlyD7: false,
-      hideRisk: false,
-      onlyNew: false,
-      showBrand: false,
       sortBy: "score",
       search: "",
       selectedId: null,
+      spotlightCollapsed: false,
+      quadrantCollapsed: false,
       horseMin: 2,
       horseCat: "ALL",
       horseColl: "ALL",
@@ -1441,6 +1601,16 @@ _HTML_TEMPLATE = r"""<!DOCTYPE html>
         .replace(/"/g, "&quot;");
     }
 
+    function shortMonLabel(o) {
+      const raw = o.monetization_fit_raw || "";
+      if (raw.includes("纯广告")) return { text: "纯广告 · D7极友好", cls: "d7" };
+      if (raw.includes("Ads+IAP")) return { text: "广告+内购 · D7友好", cls: "d7" };
+      if (raw.includes("重订阅")) return { text: "重订阅 · 回本偏慢", cls: "sub" };
+      if (raw.includes("无明显变现")) return { text: "无明显变现", cls: "muted" };
+      if (raw.includes("混合分布")) return { text: "广告/内购混合", cls: "muted" };
+      return { text: o.monetization_fit_zh.split("（")[0], cls: "muted" };
+    }
+
     function bubbleColor(o) {
       if (o.is_brand) return "#868074";
       if (o.verdict_key === "go" && o.is_d7_friendly) return "#0C7A5B";
@@ -1450,70 +1620,8 @@ _HTML_TEMPLATE = r"""<!DOCTYPE html>
       return "#AD6408";
     }
 
-    function getFilteredOpps() {
-      const q = state.search.trim().toLowerCase();
-      let list = DATA.opportunities.filter(o => {
-        if (!state.showBrand && o.is_brand) return false;
-        if (state.region !== "ALL" && o.region !== state.region) return false;
-        if (state.tier !== "ALL" && o.ecpm_tier !== state.tier) return false;
-        if (state.country !== "ALL" && o.country !== state.country) return false;
-        if (state.onlyD7 && !o.is_d7_friendly) return false;
-        if (state.hideRisk && o.has_risk) return false;
-        if (state.onlyNew && o.active_new <= 0) return false;
-        if (q) {
-          const hay = `${o.keyword} ${o.zh_gloss} ${o.country_zh} ${o.region_zh || ""} ${o.country} ${o.advice}`.toLowerCase();
-          if (!hay.includes(q)) return false;
-        }
-        return true;
-      });
-
-      list = [...list];
-      if (state.sortBy === "entry") {
-        list.sort((a, b) => b.entry_score - a.entry_score || b.total_score - a.total_score);
-      } else if (state.sortBy === "vel") {
-        list.sort((a, b) => b.max_vel - a.max_vel || b.total_score - a.total_score);
-      } else if (state.sortBy === "cluster") {
-        list.sort((a, b) => b.cluster_size - a.cluster_size || b.total_score - a.total_score);
-      } else if (state.sortBy === "trends") {
-        list.sort((a, b) => (b.trends_slope ?? -999) - (a.trends_slope ?? -999) || b.total_score - a.total_score);
-      } else {
-        list.sort((a, b) => b.total_score - a.total_score);
-      }
-      return list;
-    }
-
-    function renderKpis() {
-      const nonBrand = DATA.opportunities.filter(o => !o.is_brand);
-      const goList = nonBrand.filter(o => o.verdict_key === "go");
-      const d7Clean = nonBrand.filter(o => o.is_d7_friendly && !o.has_risk && o.verdict_key !== "stop");
-      const fastest = [...nonBrand].sort((a, b) => b.max_vel - a.max_vel)[0];
-      const fivePlus = DATA.cross_horses.filter(h => h.country_count >= 5).length;
-
-      document.getElementById("metaSub").textContent =
-        `覆盖 ${DATA.meta.market_count} 个国家市场 · 生成于 ${DATA.meta.generated_at}`;
-
-      document.getElementById("kpiStrip").innerHTML = `
-        <div class="kpi-cell">
-          <div class="kpi-label">优先深挖机会词 (🟢)</div>
-          <div class="kpi-value go">${goList.length}</div>
-          <div class="kpi-sub">跨 ${DATA.meta.market_count} 国共验词 ${nonBrand.length} 个独立词群</div>
-        </div>
-        <div class="kpi-cell">
-          <div class="kpi-label">D7 变现友好且无红线</div>
-          <div class="kpi-value accent">${d7Clean.length}</div>
-          <div class="kpi-sub">竞品以广告 / 广告+内购为主、非高封号/慢回本</div>
-        </div>
-        <div class="kpi-cell">
-          <div class="kpi-label">最快有效新包日均增速</div>
-          <div class="kpi-value">${fastest ? esc(fastest.max_vel_zh) : "-"}</div>
-          <div class="kpi-sub">${fastest ? `[${esc(fastest.country_zh)}] ${esc(fastest.keyword)}（${esc(fastest.zh_gloss || "无译意")}）` : "-"}</div>
-        </div>
-        <div class="kpi-cell">
-          <div class="kpi-label">跨国同步起量黑马</div>
-          <div class="kpi-value">${DATA.meta.cross_horse_count}</div>
-          <div class="kpi-sub">其中 ${fivePlus} 款在 ≥5 个国家同时冲榜</div>
-        </div>
-      `;
+    function hasSevereRisk(o) {
+      return (o.risk_tags || []).some(r => r.includes("版权") || r.includes("硬件伴侣") || r.includes("死词") || r.includes("无明显变现"));
     }
 
     let toastTimer = null;
@@ -1554,6 +1662,96 @@ _HTML_TEMPLATE = r"""<!DOCTYPE html>
       }
     }
 
+    function getBaseFilteredOpps() {
+      const q = state.search.trim().toLowerCase();
+      return DATA.opportunities.filter(o => {
+        if (!state.showBrand && o.is_brand) return false;
+        if (!o.is_brand) {
+          if (state.verdictMode === "actionable" && o.verdict_key === "stop") return false;
+          if (state.verdictMode === "go" && o.verdict_key !== "go") return false;
+          if (state.verdictMode === "d7clean" && (!o.is_d7_friendly || o.has_risk || o.verdict_key === "stop")) return false;
+        }
+        if (state.region !== "ALL" && o.region !== state.region) return false;
+        if (state.tier !== "ALL" && o.ecpm_tier !== state.tier) return false;
+        if (state.country !== "ALL" && o.country !== state.country) return false;
+        if (q) {
+          const hay = `${o.keyword} ${o.zh_gloss} ${o.country_zh} ${o.region_zh || ""} ${o.country} ${o.advice}`.toLowerCase();
+          if (!hay.includes(q)) return false;
+        }
+        return true;
+      });
+    }
+
+    function buildDisplayRows() {
+      const raw = getBaseFilteredOpps();
+      let rows;
+
+      if (state.groupByKeyword && state.country === "ALL") {
+        const byKw = new Map();
+        raw.forEach(o => {
+          const k = `${o.is_brand ? "B:" : "O:"}${o.keyword}`;
+          if (!byKw.has(k)) byKw.set(k, []);
+          byKw.get(k).push(o);
+        });
+        rows = Array.from(byKw.values()).map(siblings => {
+          siblings.sort((a, b) => b.total_score - a.total_score || b.max_vel - a.max_vel);
+          // Keep user's selected sibling active if inside this group
+          const activeSib = siblings.find(s => s.id === state.selectedId) || siblings[0];
+          return {
+            primary: activeSib,
+            best: siblings[0],
+            siblings,
+            countryCount: siblings.length,
+          };
+        });
+      } else {
+        rows = raw.map(o => ({
+          primary: o,
+          best: o,
+          siblings: [o],
+          countryCount: 1,
+        }));
+      }
+
+      if (state.sortBy === "entry") {
+        rows.sort((a, b) => b.best.entry_score - a.best.entry_score || b.best.total_score - a.best.total_score);
+      } else if (state.sortBy === "vel") {
+        rows.sort((a, b) => b.best.max_vel - a.best.max_vel || b.best.total_score - a.best.total_score);
+      } else if (state.sortBy === "countries") {
+        rows.sort((a, b) => b.countryCount - a.countryCount || b.best.total_score - a.best.total_score);
+      } else if (state.sortBy === "trends") {
+        rows.sort((a, b) => (b.best.trends_slope ?? -999) - (a.best.trends_slope ?? -999) || b.best.total_score - a.best.total_score);
+      } else {
+        rows.sort((a, b) => b.best.total_score - a.best.total_score);
+      }
+      return rows;
+    }
+
+    function getTop3Spotlight() {
+      const nonBrand = DATA.opportunities.filter(o => !o.is_brand && o.verdict_key !== "stop");
+      const ranked = [...nonBrand].sort((a, b) => {
+        const aGo = a.verdict_key === "go" ? 0 : 1;
+        const bGo = b.verdict_key === "go" ? 0 : 1;
+        if (aGo !== bGo) return aGo - bGo;
+        const aD7 = a.is_d7_friendly ? 0 : 1;
+        const bD7 = b.is_d7_friendly ? 0 : 1;
+        if (aD7 !== bD7) return aD7 - bD7;
+        const aRisk = hasSevereRisk(a) ? 1 : 0;
+        const bRisk = hasSevereRisk(b) ? 1 : 0;
+        if (aRisk !== bRisk) return aRisk - bRisk;
+        return b.total_score - a.total_score;
+      });
+      const picks = [];
+      const seenKw = new Set();
+      for (const item of ranked) {
+        if (picks.length >= 3) break;
+        if (seenKw.has(item.keyword)) continue;
+        seenKw.add(item.keyword);
+        picks.push(item);
+      }
+      return picks;
+    }
+
     function buildOnePagePitchCard(item) {
       const adsPct = item.mon_known > 0 ? Math.round((item.ads_apps / item.mon_known) * 100) : 0;
       const iapPct = item.mon_known > 0 ? Math.round((item.iap_apps / item.mon_known) * 100) : 0;
@@ -1563,7 +1761,7 @@ _HTML_TEMPLATE = r"""<!DOCTYPE html>
       ).join("\n");
       const variants = item.cluster_variants.length ? item.cluster_variants.join(" / ") : "独立单词群";
       return [
-        `# 【一页选品立项卡】${item.keyword}${item.zh_gloss ? "（" + item.zh_gloss + "）" : ""}`,
+        `# 【一页选品立项卡】${item.zh_gloss ? item.zh_gloss + " · " : ""}${item.keyword}`,
         `- **发现日期**：${DATA.meta.run_date} ｜ **目标市场**：${item.region_zh || ""} · ${item.ecpm_tier} ${item.country_zh}（${item.country.toUpperCase()}）`,
         `- **决策评级**：${item.verdict_badge} ｜ **综合分**：${item.total_score.toFixed(1)}/100（热度 ${item.momentum_score}/40 · 可切入 ${item.entry_score}/45 · 趋势 ${item.trends_score}/15）`,
         "",
@@ -1589,8 +1787,8 @@ _HTML_TEMPLATE = r"""<!DOCTYPE html>
       ].join("\n");
     }
 
-    function buildMorningBrief(list) {
-      const top5 = list.filter(o => !o.is_brand).slice(0, 5);
+    function buildMorningBrief(rows) {
+      const top5 = rows.filter(r => !r.primary.is_brand).slice(0, 5);
       const topHorses = DATA.cross_horses.slice(0, 3);
       const scopeParts = [];
       if (state.region !== "ALL") {
@@ -1602,8 +1800,6 @@ _HTML_TEMPLATE = r"""<!DOCTYPE html>
         const mObj = DATA.markets.find(m => m.country === state.country);
         scopeParts.push(mObj ? mObj.country_zh : state.country.toUpperCase());
       }
-      if (state.onlyD7) scopeParts.push("仅D7友好");
-      if (state.hideRisk) scopeParts.push("无红线");
       const scopeLabel = scopeParts.length ? scopeParts.join(" · ") : `全球 ${DATA.meta.market_count} 国`;
 
       const lines = [
@@ -1614,10 +1810,12 @@ _HTML_TEMPLATE = r"""<!DOCTYPE html>
       if (!top5.length) {
         lines.push("- 当前筛选条件下暂无非品牌机会词");
       } else {
-        top5.forEach((o, i) => {
-          const kwZh = o.zh_gloss ? `${o.keyword}（${o.zh_gloss}）` : o.keyword;
+        top5.forEach((r, i) => {
+          const o = r.primary;
+          const kwZh = o.zh_gloss ? `${o.zh_gloss}（${o.keyword}）` : o.keyword;
+          const multiTxt = r.countryCount > 1 ? ` [${r.countryCount}国共现]` : "";
           lines.push(
-            `${i + 1}. ${o.verdict_badge} [${o.ecpm_tier}·${o.country_zh}] **${kwZh}** — ${o.total_score.toFixed(1)}分｜新包最高 ${o.max_vel_zh}｜${o.monetization_fit_zh.split("（")[0]}`
+            `${i + 1}. ${o.verdict_badge} [${o.ecpm_tier}·${o.country_zh}] **${kwZh}**${multiTxt} — ${o.total_score.toFixed(1)}分｜新包最高 ${o.max_vel_zh}｜${o.monetization_fit_zh.split("（")[0]}`
           );
           lines.push(`   判断：${o.advice}`);
         });
@@ -1634,8 +1832,7 @@ _HTML_TEMPLATE = r"""<!DOCTYPE html>
     }
 
     function csvCell(v) {
-      const s = String(v ?? "").replace(/"/g, '""');
-      return `"${s}"`;
+      return `"${String(v ?? "").replace(/"/g, '""')}"`;
     }
 
     function exportFilteredCsv(list) {
@@ -1644,7 +1841,7 @@ _HTML_TEMPLATE = r"""<!DOCTYPE html>
         return;
       }
       const headers = [
-        "日期", "大区", "eCPM梯队", "国家", "评估结论", "关键词", "中文译意",
+        "日期", "大区", "eCPM梯队", "国家", "评估结论", "中文译意", "原关键词",
         "综合分", "热度分", "可切入分", "趋势分", "变现结构", "D7友好",
         "一年活新包", "半年活新包", "新包最高日均流速", "前5中小包", "前5巨头",
         "Google Trends", "风险预警", "词群数", "一句话判断", "Top1代表竞品", "Top1商店链接"
@@ -1652,30 +1849,11 @@ _HTML_TEMPLATE = r"""<!DOCTYPE html>
       const rows = list.map(o => {
         const top1 = (o.top_apps && o.top_apps[0]) ? o.top_apps[0] : {};
         return [
-          DATA.meta.run_date,
-          o.region_zh || "",
-          o.ecpm_tier,
-          o.country_zh,
-          o.verdict_badge,
-          o.keyword,
-          o.zh_gloss || "",
-          o.total_score,
-          o.momentum_score,
-          o.entry_score,
-          o.trends_score,
-          o.monetization_fit_zh,
-          o.is_d7_friendly ? "是" : "否",
-          o.active_new,
-          o.active_fresh,
-          o.max_vel_zh,
-          o.small_top5,
-          o.giants_top5,
-          o.trends_label_zh,
-          (o.risk_tags || []).join("；"),
-          o.cluster_size,
-          o.advice,
-          top1.title || "",
-          top1.play_url || "",
+          DATA.meta.run_date, o.region_zh || "", o.ecpm_tier, o.country_zh, o.verdict_badge,
+          o.zh_gloss || "", o.keyword, o.total_score, o.momentum_score, o.entry_score, o.trends_score,
+          o.monetization_fit_zh, o.is_d7_friendly ? "是" : "否", o.active_new, o.active_fresh,
+          o.max_vel_zh, o.small_top5, o.giants_top5, o.trends_label_zh, (o.risk_tags || []).join("；"),
+          o.cluster_size, o.advice, top1.title || "", top1.play_url || "",
         ].map(csvCell).join(",");
       });
       const csv = "\uFEFF" + [headers.map(csvCell).join(","), ...rows].join("\r\n");
@@ -1688,17 +1866,154 @@ _HTML_TEMPLATE = r"""<!DOCTYPE html>
       a.click();
       document.body.removeChild(a);
       URL.revokeObjectURL(url);
-      showToast(`已导出 ${list.length} 条选品记录 CSV（支持 Excel / WPS 直开）`);
+      showToast(`已导出 ${list.length} 条选品记录 CSV`);
+    }
+
+    function renderKpis() {
+      const nonBrand = DATA.opportunities.filter(o => !o.is_brand);
+      const goList = nonBrand.filter(o => o.verdict_key === "go");
+      const d7Clean = nonBrand.filter(o => o.is_d7_friendly && !o.has_risk && o.verdict_key !== "stop");
+      const fastest = [...nonBrand].sort((a, b) => b.max_vel - a.max_vel)[0];
+      const tenPlus = DATA.cross_horses.filter(h => h.country_count >= 10).length;
+
+      document.getElementById("metaSub").textContent =
+        `${DATA.meta.region_count || 6} 大区 · ${DATA.meta.market_count} 国 · 更新于 ${DATA.meta.generated_at}`;
+
+      document.getElementById("kpiStrip").innerHTML = `
+        <div class="kpi-cell">
+          <div class="kpi-left">
+            <div class="kpi-label">优先深挖机会 (🟢)</div>
+            <div class="kpi-sub">共验 ${nonBrand.length} 个词群</div>
+          </div>
+          <div class="kpi-value go">${goList.length}</div>
+        </div>
+        <div class="kpi-cell">
+          <div class="kpi-left">
+            <div class="kpi-label">D7 友好且无红线</div>
+            <div class="kpi-sub">广告 / 广告+内购主导</div>
+          </div>
+          <div class="kpi-value accent">${d7Clean.length}</div>
+        </div>
+        <div class="kpi-cell">
+          <div class="kpi-left">
+            <div class="kpi-label">最快有效新包增速</div>
+            <div class="kpi-sub">${fastest ? `[${esc(fastest.country_zh)}] ${esc(fastest.zh_gloss || fastest.keyword)}` : "-"}</div>
+          </div>
+          <div class="kpi-value">${fastest ? esc(fastest.max_vel_zh) : "-"}</div>
+        </div>
+        <div class="kpi-cell">
+          <div class="kpi-left">
+            <div class="kpi-label">跨国同步起量黑马</div>
+            <div class="kpi-sub">${tenPlus} 款在 ≥10 国同时冲榜</div>
+          </div>
+          <div class="kpi-value">${DATA.meta.cross_horse_count}</div>
+        </div>
+      `;
+    }
+
+    function renderSpotlight() {
+      const grid = document.getElementById("spotlightGrid");
+      const btn = document.getElementById("btnToggleSpotlight");
+      btn.textContent = state.spotlightCollapsed ? "▸ 展开推荐" : "▾ 收起推荐";
+      grid.classList.toggle("hidden", state.spotlightCollapsed);
+      if (state.spotlightCollapsed) return;
+
+      const picks = getTop3Spotlight();
+      if (!picks.length) {
+        document.getElementById("spotlightSection").classList.add("hidden");
+        return;
+      }
+      document.getElementById("spotlightSection").classList.remove("hidden");
+
+      grid.innerHTML = picks.map((p, idx) => {
+        const mon = shortMonLabel(p);
+        const isSel = p.id === state.selectedId;
+        const primaryTitle = p.zh_gloss || p.keyword;
+        const subKw = p.zh_gloss ? `<span class="spot-kw">${esc(p.keyword)}</span>` : "";
+        return `
+          <div class="spot-card ${isSel ? "active" : ""}" data-id="${p.id}">
+            <div class="spot-top">
+              <span class="spot-market">#${idx + 1} · ${esc(p.ecpm_tier)} · ${esc(p.country_zh)}（${esc(p.region_zh)}）</span>
+              <span class="spot-score">${p.total_score.toFixed(1)}</span>
+            </div>
+            <div class="spot-title">${esc(primaryTitle)}${subKw}</div>
+            <div class="spot-meta">
+              <span>新包峰值 <strong>${esc(p.max_vel_zh)}</strong></span>
+              <span>· 活新包 <strong>${p.active_new}</strong> 款</span>
+              <span>· ${esc(mon.text)}</span>
+            </div>
+          </div>
+        `;
+      }).join("");
+
+      grid.querySelectorAll(".spot-card").forEach(card => {
+        card.onclick = () => {
+          const targetId = card.dataset.id;
+          state.selectedId = targetId;
+          // Ensure the picked item is visible if current filters hide it
+          const visible = buildDisplayRows();
+          const inList = visible.some(r => r.siblings.some(s => s.id === targetId));
+          if (!inList) {
+            state.verdictMode = "actionable";
+            state.region = "ALL";
+            state.tier = "ALL";
+            state.country = "ALL";
+            state.search = "";
+            document.getElementById("globalSearch").value = "";
+          }
+          renderAll();
+        };
+      });
     }
 
     function renderFilters() {
+      const nonBrand = DATA.opportunities.filter(o => !o.is_brand);
+      const cntActionable = nonBrand.filter(o => o.verdict_key !== "stop").length;
+      const cntGo = nonBrand.filter(o => o.verdict_key === "go").length;
+      const cntD7 = nonBrand.filter(o => o.is_d7_friendly && !o.has_risk && o.verdict_key !== "stop").length;
+
+      const vWrap = document.getElementById("verdictPills");
+      const modes = [
+        ["actionable", "⭐ 值得关注", cntActionable],
+        ["go", "🟢 优先深挖", cntGo],
+        ["d7clean", "💰 D7友好无红线", cntD7],
+        ["all", "全部含红灯", nonBrand.length],
+      ];
+      vWrap.innerHTML =
+        `<span class="filter-title">决策视角</span>` +
+        modes.map(([k, lbl, c]) => `
+          <button class="pill ${state.verdictMode === k ? "active" : ""}" data-vm="${k}">${lbl} <span class="cnt">${c}</span></button>
+        `).join("") +
+        `<span class="divider-v"></span>
+         <button class="pill ${state.groupByKeyword ? "toggle-on" : ""}" id="togGroup" title="将多个国家出现的同一关键词合并为一行对比">🧩 同词聚合</button>
+         <button class="pill ${state.showBrand ? "toggle-on" : ""}" id="togBrand">🏷️ 品牌词</button>
+         <button class="ghost-btn" id="btnReset">↺ 重置</button>`;
+
+      vWrap.querySelectorAll("button[data-vm]").forEach(btn => {
+        btn.onclick = () => { state.verdictMode = btn.dataset.vm; renderAll(); };
+      });
+      document.getElementById("togGroup").onclick = () => { state.groupByKeyword = !state.groupByKeyword; renderAll(); };
+      document.getElementById("togBrand").onclick = () => { state.showBrand = !state.showBrand; renderAll(); };
+      document.getElementById("btnReset").onclick = () => {
+        state.verdictMode = "actionable";
+        state.groupByKeyword = true;
+        state.showBrand = false;
+        state.region = "ALL";
+        state.tier = "ALL";
+        state.country = "ALL";
+        state.search = "";
+        document.getElementById("globalSearch").value = "";
+        renderAll();
+      };
+
+      // Region pills
       const regWrap = document.getElementById("regionPills");
       const regs = DATA.regions || [];
-      regWrap.innerHTML = `<span class="filter-title">大区分布</span>
-        <button class="pill ${state.region === "ALL" ? "active" : ""}" data-reg="ALL">全部大区 (${DATA.meta.market_count}国)</button>` +
+      regWrap.innerHTML = `<span class="filter-title">大区</span>
+        <button class="pill ${state.region === "ALL" ? "active" : ""}" data-reg="ALL">全部</button>` +
         regs.map(r => `
           <button class="pill ${state.region === r.region ? "active" : ""}" data-reg="${esc(r.region)}">
-            ${esc(r.region_zh)} <span class="cnt">${r.market_count}国${r.go_count > 0 ? "·🟢" + r.go_count : ""}</span>
+            ${esc(r.region_zh)}${r.go_count > 0 ? `<span class="cnt">🟢${r.go_count}</span>` : ""}
           </button>
         `).join("");
       regWrap.querySelectorAll("button").forEach(btn => {
@@ -1709,14 +2024,10 @@ _HTML_TEMPLATE = r"""<!DOCTYPE html>
         };
       });
 
+      // Tier pills
       const tierWrap = document.getElementById("tierPills");
-      const tiers = [
-        ["ALL", "全部梯队"],
-        ["T1", "T1 高eCPM"],
-        ["T2", "T2 中高量"],
-        ["T3", "T3 放量低CPI"],
-      ];
-      tierWrap.innerHTML = `<span class="filter-title">eCPM 梯队</span>` + tiers.map(([k, lbl]) => `
+      const tiers = [["ALL", "全梯队"], ["T1", "T1"], ["T2", "T2"], ["T3", "T3"]];
+      tierWrap.innerHTML = tiers.map(([k, lbl]) => `
         <button class="pill ${state.tier === k ? "active" : ""}" data-tier="${k}">${lbl}</button>
       `).join("");
       tierWrap.querySelectorAll("button").forEach(btn => {
@@ -1727,36 +2038,54 @@ _HTML_TEMPLATE = r"""<!DOCTYPE html>
         };
       });
 
-      const cWrap = document.getElementById("countryPills");
-      const visibleMarkets = DATA.markets.filter(m =>
-        (state.region === "ALL" || m.region === state.region) &&
-        (state.tier === "ALL" || m.ecpm_tier === state.tier)
-      );
-      cWrap.innerHTML = `<span class="filter-title">国家市场</span>
-        <button class="pill ${state.country === "ALL" ? "active" : ""}" data-c="ALL">全部 (${visibleMarkets.length}国)</button>` +
-        visibleMarkets.map(m => `
-          <button class="pill ${state.country === m.country ? "active" : ""}" data-c="${m.country}">
-            ${esc(m.country_zh)} <span class="cnt">${m.go_count > 0 ? "🟢" + m.go_count : m.opp_count}</span>
-          </button>
-        `).join("");
-      cWrap.querySelectorAll("button").forEach(btn => {
-        btn.onclick = () => {
-          state.country = btn.dataset.c;
-          renderAll();
-        };
-      });
+      // Compact Country Dropdown (always available without creating a 25-pill wall!)
+      const visibleMarkets = DATA.markets
+        .filter(m => (state.region === "ALL" || m.region === state.region) && (state.tier === "ALL" || m.ecpm_tier === state.tier))
+        .sort((a, b) => b.go_count - a.go_count || b.opp_count - a.opp_count);
 
-      document.getElementById("togD7").classList.toggle("toggle-on", state.onlyD7);
-      document.getElementById("togNoRisk").classList.toggle("toggle-on", state.hideRisk);
-      document.getElementById("togNew").classList.toggle("toggle-on", state.onlyNew);
-      document.getElementById("togBrand").classList.toggle("toggle-on", state.showBrand);
+      const cSel = document.getElementById("countrySelect");
+      cSel.innerHTML =
+        `<option value="ALL">🌍 全部国家 (${visibleMarkets.length}国)</option>` +
+        visibleMarkets.map(m => {
+          const goTag = m.go_count > 0 ? ` 🟢${m.go_count}` : "";
+          return `<option value="${m.country}" ${state.country === m.country ? "selected" : ""}>[${m.ecpm_tier}] ${esc(m.country_zh)}${goTag} (${m.opp_count}词)</option>`;
+        }).join("");
+      cSel.onchange = () => {
+        state.country = cSel.value;
+        renderAll();
+      };
+
+      // Contextual Country Pills Row: ONLY expand inline when a single region is active (1-6 countries)
+      const cRow = document.getElementById("countryPillsRow");
+      const cWrap = document.getElementById("countryPills");
+      if (state.region !== "ALL" && visibleMarkets.length > 1) {
+        cRow.classList.remove("hidden");
+        cWrap.innerHTML = `<span class="filter-title">细分国家</span>
+          <button class="pill ${state.country === "ALL" ? "active" : ""}" data-c="ALL">本大区全部 (${visibleMarkets.length}国)</button>` +
+          visibleMarkets.map(m => `
+            <button class="pill ${state.country === m.country ? "active" : ""}" data-c="${m.country}">
+              ${esc(m.country_zh)} <span class="cnt">${m.go_count > 0 ? "🟢" + m.go_count : m.opp_count}</span>
+            </button>
+          `).join("");
+        cWrap.querySelectorAll("button").forEach(btn => {
+          btn.onclick = () => { state.country = btn.dataset.c; renderAll(); };
+        });
+      } else {
+        cRow.classList.add("hidden");
+      }
     }
 
-    function renderQuadrant(list) {
+    function renderQuadrant(rows) {
+      const wrap = document.getElementById("quadrantWrap");
+      const toggleBtn = document.getElementById("btnToggleQuadrant");
+      toggleBtn.textContent = state.quadrantCollapsed ? "▸ 展开" : "▾ 收起";
+      wrap.classList.toggle("hidden", state.quadrantCollapsed);
+      if (state.quadrantCollapsed) return;
+
       const svg = document.getElementById("quadrantSvg");
       const tooltip = document.getElementById("qTooltip");
-      const W = 760, H = 310;
-      const pad = { top: 22, right: 24, bottom: 38, left: 48 };
+      const W = 760, H = 270;
+      const pad = { top: 20, right: 24, bottom: 34, left: 46 };
       const pw = W - pad.left - pad.right;
       const ph = H - pad.top - pad.bottom;
 
@@ -1772,64 +2101,95 @@ _HTML_TEMPLATE = r"""<!DOCTYPE html>
             <line x1="0" y1="0" x2="0" y2="8" stroke="#0C7A5B" stroke-opacity="0.14" stroke-width="2" />
           </pattern>
         </defs>
-        <!-- Gold Decision Quadrant -->
-        <rect x="${goldX}" y="${pad.top}" width="${W - pad.right - goldX}" height="${goldY - pad.top}" fill="#E3F4EE" fill-opacity="0.45" />
+        <rect x="${goldX}" y="${pad.top}" width="${W - pad.right - goldX}" height="${goldY - pad.top}" fill="#E2F4ED" fill-opacity="0.48" />
         <rect x="${goldX}" y="${pad.top}" width="${W - pad.right - goldX}" height="${goldY - pad.top}" fill="url(#goldHatch)" />
-        <text x="${W - pad.right - 8}" y="${pad.top + 16}" text-anchor="end" font-size="11" font-weight="700" fill="#0C7A5B">★ 黄金决策区（高热 + 易切入）</text>
+        <text x="${W - pad.right - 8}" y="${pad.top + 15}" text-anchor="end" font-size="11" font-weight="700" fill="#0C7A5B">★ 黄金决策区（高热 + 易切入）</text>
       `;
 
-      // Grid lines
       [0, 15, 20, 30, 45].forEach(xVal => {
         const x = xScale(xVal);
-        const dashed = xVal === 20 ? 'stroke-dasharray="4 3" stroke="#0C7A5B" stroke-opacity="0.5"' : 'stroke="#DDD6C7"';
+        const dashed = xVal === 20 ? 'stroke-dasharray="4 3" stroke="#0C7A5B" stroke-opacity="0.5"' : 'stroke="#E0D9CA"';
         out += `<line x1="${x}" y1="${pad.top}" x2="${x}" y2="${H - pad.bottom}" ${dashed} stroke-width="1" />`;
-        out += `<text x="${x}" y="${H - pad.bottom + 15}" text-anchor="middle" font-size="10" fill="#868074" font-family="monospace">${xVal}</text>`;
+        out += `<text x="${x}" y="${H - pad.bottom + 14}" text-anchor="middle" font-size="10" fill="#837D71" font-family="monospace">${xVal}</text>`;
       });
       [0, 15, 30, 45, 55].forEach(yVal => {
         const y = yScale(yVal);
-        const dashed = yVal === 30 ? 'stroke-dasharray="4 3" stroke="#0C7A5B" stroke-opacity="0.5"' : 'stroke="#DDD6C7"';
+        const dashed = yVal === 30 ? 'stroke-dasharray="4 3" stroke="#0C7A5B" stroke-opacity="0.5"' : 'stroke="#E0D9CA"';
         out += `<line x1="${pad.left}" y1="${y}" x2="${W - pad.right}" y2="${y}" ${dashed} stroke-width="1" />`;
-        out += `<text x="${pad.left - 8}" y="${y + 3}" text-anchor="end" font-size="10" fill="#868074" font-family="monospace">${yVal}</text>`;
+        out += `<text x="${pad.left - 8}" y="${y + 3}" text-anchor="end" font-size="10" fill="#837D71" font-family="monospace">${yVal}</text>`;
       });
 
-      // Axis labels
-      out += `<text x="${pad.left + pw / 2}" y="${H - 6}" text-anchor="middle" font-size="11" font-weight="700" fill="#524E46">竞争可切入度 Entry Score (0–45) → 越右越容易切入</text>`;
-      out += `<text x="14" y="${pad.top + ph / 2}" text-anchor="middle" font-size="11" font-weight="700" fill="#524E46" transform="rotate(-90 14 ${pad.top + ph / 2})">热度 + 趋势 (0–55) →</text>`;
+      out += `<text x="${pad.left + pw / 2}" y="${H - 5}" text-anchor="middle" font-size="10.5" font-weight="700" fill="#4E4A42">竞争可切入度 Entry (0–45) → 越右越容易进前排</text>`;
+      out += `<text x="13" y="${pad.top + ph / 2}" text-anchor="middle" font-size="10.5" font-weight="700" fill="#4E4A42" transform="rotate(-90 13 ${pad.top + ph / 2})">热度 + 趋势 →</text>`;
 
-      // Bubbles (render selected last so it stays on top)
-      const ordered = [...list].sort((a, b) => (a.id === state.selectedId ? 1 : b.id === state.selectedId ? -1 : a.total_score - b.total_score));
-      ordered.forEach((o, i) => {
-        // Deterministic tiny jitter to reduce exact overlaps
-        const jx = ((i * 17) % 7 - 3) * 0.35;
-        const jy = ((i * 13) % 7 - 3) * 0.35;
+      // Compute positions first
+      const nodes = rows.map((r, i) => {
+        const o = r.primary;
+        const jx = ((i * 19) % 9 - 4) * 0.32;
+        const jy = ((i * 13) % 9 - 4) * 0.32;
         const cx = xScale(o.entry_score + jx);
         const cy = yScale(o.heat_score + jy);
-        const r = Math.max(5.5, Math.min(15.5, 5 + Math.sqrt(o.cluster_size) * 2.1));
-        const col = bubbleColor(o);
-        const isSel = o.id === state.selectedId;
-        if (isSel) {
-          out += `<circle cx="${cx}" cy="${cy}" r="${r + 4.5}" fill="none" stroke="#D94E28" stroke-width="2" />`;
+        const rad = Math.max(5.5, Math.min(14.5, 5 + Math.sqrt(o.cluster_size + (r.countryCount - 1) * 2) * 1.9));
+        return { r, o, cx, cy, rad, isSel: o.id === state.selectedId };
+      });
+
+      // Draw bubbles (selected on top)
+      const ordered = [...nodes].sort((a, b) => (a.isSel ? 1 : b.isSel ? -1 : a.o.total_score - b.o.total_score));
+      ordered.forEach(n => {
+        const col = bubbleColor(n.o);
+        if (n.isSel) {
+          out += `<circle cx="${n.cx}" cy="${n.cy}" r="${n.rad + 4.5}" fill="none" stroke="#D94E28" stroke-width="2" />`;
         }
-        out += `<circle class="q-bubble" data-id="${o.id}" cx="${cx}" cy="${cy}" r="${r}" fill="${col}" fill-opacity="${isSel ? 0.96 : 0.72}" stroke="${isSel ? '#171614' : '#FDFCF8'}" stroke-width="${isSel ? 2 : 1.2}" />`;
-        if (isSel || (o.verdict_key === "go" && list.length <= 45)) {
-          const shortLbl = o.zh_gloss ? o.zh_gloss.slice(0, 7) : o.keyword.slice(0, 11);
-          out += `<text x="${cx}" y="${cy - r - 4}" text-anchor="middle" font-size="10" font-weight="${isSel ? '700' : '600'}" fill="${isSel ? '#D94E28' : '#171614'}" pointer-events="none">${esc(shortLbl)}</text>`;
+        out += `<circle class="q-bubble" data-id="${n.o.id}" cx="${n.cx}" cy="${n.cy}" r="${n.rad}" fill="${col}" fill-opacity="${n.isSel ? 0.96 : 0.72}" stroke="${n.isSel ? '#171614' : '#FDFCF9'}" stroke-width="${n.isSel ? 2 : 1.2}" />`;
+      });
+
+      // Anti-overlap greedy placement for Selected + Top 10 high-value labels
+      const labelTargets = [...nodes]
+        .sort((a, b) => (a.isSel ? -1 : b.isSel ? 1 : b.o.total_score - a.o.total_score))
+        .slice(0, 12);
+      const placedBoxes = [];
+
+      function overlaps(box) {
+        return placedBoxes.some(b => !(box.x2 < b.x1 || box.x1 > b.x2 || box.y2 < b.y1 || box.y1 > b.y2));
+      }
+
+      labelTargets.forEach(n => {
+        if (!n.isSel && n.o.verdict_key === "stop") return;
+        const rawLbl = n.o.zh_gloss || n.o.keyword;
+        const shortLbl = rawLbl.length > 8 ? rawLbl.slice(0, 8) + "…" : rawLbl;
+        const estW = shortLbl.length * 9.2 + 8;
+        const estH = 14;
+        const candidates = [
+          { x: n.cx, y: n.cy - n.rad - 5, anchor: "middle", x1: n.cx - estW / 2, y1: n.cy - n.rad - 5 - estH, x2: n.cx + estW / 2, y2: n.cy - n.rad - 3 },
+          { x: n.cx, y: n.cy + n.rad + 12, anchor: "middle", x1: n.cx - estW / 2, y1: n.cy + n.rad + 1, x2: n.cx + estW / 2, y2: n.cy + n.rad + 14 },
+          { x: n.cx + n.rad + 5, y: n.cy + 3, anchor: "start", x1: n.cx + n.rad + 3, y1: n.cy - 8, x2: n.cx + n.rad + 5 + estW, y2: n.cy + 6 },
+        ];
+        const chosen = candidates.find(c =>
+          c.x1 >= pad.left && c.x2 <= W - pad.right && c.y1 >= pad.top && c.y2 <= H - pad.bottom && !overlaps(c)
+        );
+        if (chosen || n.isSel) {
+          const c = chosen || candidates[0];
+          placedBoxes.push(c);
+          out += `<text x="${c.x}" y="${c.y}" text-anchor="${c.anchor}" font-size="10.5" font-weight="${n.isSel ? '800' : '600'}" fill="${n.isSel ? '#D94E28' : '#171614'}" stroke="#FDFCF9" stroke-width="3" paint-order="stroke" pointer-events="none">${esc(shortLbl)}</text>`;
         }
       });
 
       svg.innerHTML = out;
 
       svg.querySelectorAll(".q-bubble").forEach(el => {
-        const item = list.find(x => x.id === el.dataset.id);
-        if (!item) return;
+        const node = nodes.find(x => x.o.id === el.dataset.id);
+        if (!node) return;
+        const item = node.o;
         el.addEventListener("mouseenter", ev => {
           const rect = svg.parentElement.getBoundingClientRect();
+          const titleLine = item.zh_gloss ? `${item.zh_gloss}（${item.keyword}）` : item.keyword;
+          const multiLine = node.r.countryCount > 1 ? ` · 共 ${node.r.countryCount} 国出现` : "";
           tooltip.style.display = "block";
           tooltip.innerHTML = `
-            <div style="font-weight:700;margin-bottom:2px;">[${esc(item.country_zh)}] ${esc(item.keyword)}</div>
-            <div style="opacity:0.85;margin-bottom:4px;">${esc(item.zh_gloss || "")} · ${esc(item.verdict_badge)}</div>
+            <div style="font-weight:700;margin-bottom:2px;">[${esc(item.country_zh)}] ${esc(titleLine)}</div>
+            <div style="opacity:0.88;margin-bottom:3px;">${esc(item.verdict_badge)}${multiLine}</div>
             <div style="font-family:monospace;font-size:11px;">总分 ${item.total_score} (热${item.momentum_score} / 入${item.entry_score} / 趋${item.trends_score})</div>
-            <div style="font-size:11px;margin-top:2px;">变现：${esc(item.monetization_fit_zh)} · 新包最高：${esc(item.max_vel_zh)}</div>
+            <div style="font-size:11px;margin-top:2px;">新包峰值 ${esc(item.max_vel_zh)} · ${esc(shortMonLabel(item).text)}</div>
           `;
           const x = Math.min(rect.width - 280, Math.max(8, ev.clientX - rect.left + 12));
           const y = Math.max(8, ev.clientY - rect.top - 78);
@@ -1845,10 +2205,7 @@ _HTML_TEMPLATE = r"""<!DOCTYPE html>
     }
 
     function renderSparklineSvg(points, color) {
-      if (!points || points.length < 2) {
-        return `<div style="font-size:11px;color:var(--ink-3);">暂无足够日级趋势点位</div>`;
-      }
-      const W = 280, H = 56, pad = 6;
+      const W = 280, H = 52, pad = 5;
       const vals = points.map(p => p.v);
       const maxV = Math.max(...vals, 10);
       const minV = Math.min(...vals, 0);
@@ -1860,29 +2217,41 @@ _HTML_TEMPLATE = r"""<!DOCTYPE html>
       });
       const poly = coords.map(c => c.join(",")).join(" ");
       const area = `${pad},${H - pad} ${poly} ${W - pad},${H - pad}`;
-      const firstLbl = points[0].t || "";
-      const lastLbl = points[points.length - 1].t || "";
       return `
-        <svg viewBox="0 0 ${W} ${H}" style="width:100%;height:56px;display:block;">
+        <svg viewBox="0 0 ${W} ${H}" style="width:100%;height:52px;display:block;">
           <polygon points="${area}" fill="${color}" fill-opacity="0.13" />
           <polyline points="${poly}" fill="none" stroke="${color}" stroke-width="2" stroke-linejoin="round" stroke-linecap="round" />
           <circle cx="${coords[coords.length - 1][0]}" cy="${coords[coords.length - 1][1]}" r="3" fill="${color}" />
         </svg>
         <div style="display:flex;justify-content:space-between;font-size:10px;color:var(--ink-3);font-family:monospace;margin-top:2px;">
-          <span>${esc(firstLbl)}</span><span>峰值 ${maxV}</span><span>${esc(lastLbl)}</span>
+          <span>${esc(points[0].t || "")}</span><span>峰值 ${maxV}</span><span>${esc(points[points.length - 1].t || "")}</span>
         </div>
       `;
     }
 
-    function renderInspector(item) {
+    function renderInspector(rowObj) {
       const panel = document.getElementById("inspectorPanel");
-      if (!item) {
-        panel.innerHTML = `<div class="empty-state">当前筛选条件下暂无机会词，请放宽左侧筛选条件。</div>`;
+      if (!rowObj || !rowObj.primary) {
+        panel.innerHTML = `<div class="empty-state">当前筛选条件下暂无机会词，请切换视角或放宽筛选条件。</div>`;
         return;
       }
+      const item = rowObj.primary;
+      const siblings = rowObj.siblings || [item];
       const adsPct = item.mon_known > 0 ? Math.round((item.ads_apps / item.mon_known) * 100) : 0;
       const iapPct = item.mon_known > 0 ? Math.round((item.iap_apps / item.mon_known) * 100) : 0;
       const maxTopVel = Math.max(...item.top_apps.map(a => a.daily_installs || 0), 1);
+
+      // Multi-country switcher bar when grouped across >=2 countries
+      const switcherHtml = siblings.length > 1
+        ? `<div class="country-switcher">
+             <span class="cs-label">🌍 ${siblings.length}国同词对比：</span>
+             ${siblings.map(s => `
+               <button class="cs-btn ${s.id === item.id ? "active" : ""}" data-sib="${s.id}">
+                 ${esc(s.country_zh)} ${s.total_score.toFixed(0)}
+               </button>
+             `).join("")}
+           </div>`
+        : "";
 
       const compHtml = item.top_apps.length
         ? item.top_apps.map(a => {
@@ -1899,7 +2268,7 @@ _HTML_TEMPLATE = r"""<!DOCTYPE html>
                   <span class="age-tag ${ageCls}">${ageTxt}</span>
                 </div>
                 <div class="vel-bar-wrap">
-                  <span class="mono" style="min-width:62px;font-weight:700;">${esc(a.vel_zh)}</span>
+                  <span class="mono" style="min-width:60px;font-weight:700;">${esc(a.vel_zh)}</span>
                   <div class="vel-track"><div class="vel-fill" style="width:${velPct}%"></div></div>
                   <span class="mono" style="color:var(--ink-3)">累计 ${esc(a.installs_zh)}</span>
                 </div>
@@ -1913,146 +2282,196 @@ _HTML_TEMPLATE = r"""<!DOCTYPE html>
         : `<div class="empty-state" style="padding:14px;">暂无 SERP 竞品记录</div>`;
 
       const riskHtml = item.risk_tags.length
-        ? `<div class="risk-strip">${item.risk_tags.map(r => `<span class="risk-badge">${esc(r)}</span>`).join("")}</div>`
-        : `<span class="badge go">✅ 无显著红线预警</span>`;
+        ? `<div class="risk-strip" style="margin-top:7px;">${item.risk_tags.map(r => `<span class="risk-badge">${esc(r)}</span>`).join("")}</div>`
+        : "";
 
-      const variantHtml = item.cluster_variants.length
-        ? `<div class="variant-chips">${item.cluster_variants.map(v => `<span class="v-chip">${esc(v)}</span>`).join("")}</div>`
-        : `<span style="font-size:12px;color:var(--ink-3);">独立单词群（无合并变体）</span>`;
+      // Smart collapsible Trends block: full sparkline only when >=2 real data points exist
+      const trendsHtml = (item.trends_series && item.trends_series.length >= 2)
+        ? `<div>
+             <div class="section-kicker"><span>Google Trends 近 14 日走势</span><span>${esc(item.trends_label_zh)}</span></div>
+             <div class="spark-box">${renderSparklineSvg(item.trends_series, "#2457A6")}</div>
+           </div>`
+        : `<div class="trends-inline">
+             <span>Google Trends 外部热度</span>
+             <strong>${esc(item.trends_label_zh)}（未影响站内排名）</strong>
+           </div>`;
+
+      const mainTitle = item.zh_gloss || item.keyword;
+      const subTitle = item.zh_gloss ? `${item.keyword} · ${item.sources_zh}` : item.sources_zh;
 
       panel.innerHTML = `
+        ${switcherHtml}
         <div class="insp-top">
           <div class="insp-meta">
-            <div style="display:flex;gap:6px;align-items:center;">
-              <span class="badge tier">${esc(item.ecpm_tier)} · ${esc(item.country_zh)}</span>
+            <div style="display:flex;gap:5px;align-items:center;flex-wrap:wrap;">
+              <span class="badge tier">${esc(item.ecpm_tier)} · ${esc(item.country_zh)} · ${esc(item.region_zh)}</span>
               <span class="badge ${item.verdict_key}">${esc(item.verdict_badge)}</span>
-              ${item.is_new_in_suggest ? '<span class="badge go">🆕 真新冒头</span>' : ''}
+              ${item.is_new_in_suggest ? '<span class="badge go">🆕 新冒头</span>' : ''}
             </div>
-            <span style="font-size:11px;color:var(--ink-3)">${esc(item.sources_zh)}</span>
+            <button class="action-btn primary" id="btnCopyPitch">📋 复制一页立项卡</button>
           </div>
-          <div class="insp-kw">${esc(item.keyword)}</div>
-          <div class="insp-gloss">${esc(item.zh_gloss || "暂无中文译意")}</div>
+          <div class="insp-kw">${esc(mainTitle)}</div>
+          <div class="insp-gloss">${esc(subTitle)}</div>
+
+          <div class="advice-box">
+            <strong>⚡ 立项判断：</strong>${esc(item.advice)}
+          </div>
+
           <div class="insp-score-row">
             <div class="insp-big-score">${item.total_score.toFixed(1)}<small>/100</small></div>
             <div class="sub-bars">
-              <div class="bar-line"><span>热度异动</span><div class="bar-track"><div class="bar-fill ms-m" style="width:${Math.min(100, (item.momentum_score / 40) * 100)}%"></div></div><span class="mono">${item.momentum_score}/40</span></div>
-              <div class="bar-line"><span>可切入度</span><div class="bar-track"><div class="bar-fill ms-e" style="width:${Math.min(100, (item.entry_score / 45) * 100)}%"></div></div><span class="mono">${item.entry_score}/45</span></div>
-              <div class="bar-line"><span>外部趋势</span><div class="bar-track"><div class="bar-fill ms-t" style="width:${Math.min(100, (item.trends_score / 15) * 100)}%"></div></div><span class="mono">${item.trends_score}/15</span></div>
+              <div class="bar-line"><span>热度</span><div class="bar-track"><div class="bar-fill ms-m" style="width:${Math.min(100, (item.momentum_score / 40) * 100)}%"></div></div><span class="mono">${item.momentum_score}/40</span></div>
+              <div class="bar-line"><span>可切入</span><div class="bar-track"><div class="bar-fill ms-e" style="width:${Math.min(100, (item.entry_score / 45) * 100)}%"></div></div><span class="mono">${item.entry_score}/45</span></div>
+              <div class="bar-line"><span>趋势</span><div class="bar-track"><div class="bar-fill ms-t" style="width:${Math.min(100, (item.trends_score / 15) * 100)}%"></div></div><span class="mono">${item.trends_score}/15</span></div>
             </div>
-          </div>
-          <div class="insp-actions">
-            <button class="action-btn primary" id="btnCopyPitch">📋 复制一页立项汇报卡</button>
-            <span style="font-size:11px;color:var(--ink-3);">可直接粘贴至飞书 / 钉钉 / Notion</span>
           </div>
         </div>
 
         <div class="insp-body">
-          <div class="advice-box">
-            <strong>一句话立项判断：</strong>${esc(item.advice)}
+          <div class="stat-trio">
+            <div class="stat-mini">
+              <div class="stat-mini-lbl">一年活新包</div>
+              <div class="stat-mini-val" style="color:${item.active_new >= 2 ? 'var(--go)' : 'var(--ink)'}">${item.active_new} <span style="font-size:11px;font-weight:500;color:var(--ink-3)">(半年${item.active_fresh})</span></div>
+            </div>
+            <div class="stat-mini">
+              <div class="stat-mini-lbl">新包峰值流速</div>
+              <div class="stat-mini-val" style="color:${item.max_vel >= 1000 ? 'var(--go)' : 'var(--ink)'}">${esc(item.max_vel_zh)}</div>
+            </div>
+            <div class="stat-mini">
+              <div class="stat-mini-lbl">前5中小包 / 巨头</div>
+              <div class="stat-mini-val">${item.small_top5}/5 <span style="font-size:11px;font-weight:500;color:var(--ink-3)">· 巨头${item.giants_top5}</span></div>
+            </div>
           </div>
 
           <div>
-            <div class="section-kicker"><span>变现结构与风险</span><span>${esc(item.monetization_fit_zh)}</span></div>
-            <div class="mon-grid" style="margin-bottom:8px;">
+            <div class="section-kicker"><span>变现结构（${esc(item.monetization_fit_zh)}）</span></div>
+            <div class="mon-grid">
               <div class="mon-card">
-                <div class="mon-card-top"><span>含广告占比</span><span class="mono" style="color:var(--go)">${item.mon_known ? item.ads_apps + '/' + item.mon_known + ' (' + adsPct + '%)' : '待补齐'}</span></div>
+                <div class="mon-card-top"><span>含广告</span><span class="mono" style="color:var(--go)">${item.mon_known ? item.ads_apps + '/' + item.mon_known + ' (' + adsPct + '%)' : '待补齐'}</span></div>
                 <div class="bar-track"><div class="bar-fill" style="width:${adsPct}%;background:var(--go)"></div></div>
               </div>
               <div class="mon-card">
-                <div class="mon-card-top"><span>含内购占比</span><span class="mono" style="color:var(--sub)">${item.mon_known ? item.iap_apps + '/' + item.mon_known + ' (' + iapPct + '%)' : '待补齐'}</span></div>
+                <div class="mon-card-top"><span>含内购</span><span class="mono" style="color:var(--sub)">${item.mon_known ? item.iap_apps + '/' + item.mon_known + ' (' + iapPct + '%)' : '待补齐'}</span></div>
                 <div class="bar-track"><div class="bar-fill" style="width:${iapPct}%;background:var(--sub)"></div></div>
               </div>
             </div>
             ${riskHtml}
           </div>
 
-          <div>
-            <div class="section-kicker"><span>SERP Top 10 核心格局</span></div>
-            <div class="metric-pills">
-              <span class="metric-pill">一年活新包 <strong>${item.active_new}</strong>（半年 <strong>${item.active_fresh}</strong>）</span>
-              <span class="metric-pill">新包最高流速 <strong>${esc(item.max_vel_zh)}</strong></span>
-              <span class="metric-pill">前5中小包 <strong>${item.small_top5}/5</strong></span>
-              <span class="metric-pill">前5巨头 <strong>${item.giants_top5}</strong></span>
-              <span class="metric-pill">标题精确含词 <strong>${item.exact_title_hits}/10</strong></span>
-            </div>
-          </div>
+          ${trendsHtml}
 
           <div>
-            <div class="section-kicker"><span>Google Trends 近 14 日走势</span><span>${esc(item.trends_label_zh)}</span></div>
-            <div class="spark-box">${renderSparklineSvg(item.trends_series, "#2457A6")}</div>
-          </div>
-
-          <div>
-            <div class="section-kicker"><span>搜索前 5 竞品实战拆解</span><span>按日均流速可视化对比</span></div>
+            <div class="section-kicker"><span>搜索前 5 竞品实战拆解</span><span>日均流速直观对比</span></div>
             <div class="comp-list">${compHtml}</div>
           </div>
 
+          ${item.cluster_variants.length ? `
           <div>
             <div class="section-kicker"><span>同词群合并变体（共 ${item.cluster_size} 词）</span></div>
-            ${variantHtml}
-          </div>
+            <div class="variant-chips">${item.cluster_variants.map(v => `<span class="v-chip">${esc(v)}</span>`).join("")}</div>
+          </div>` : ""}
         </div>
       `;
 
       const pitchBtn = document.getElementById("btnCopyPitch");
       if (pitchBtn) {
         pitchBtn.onclick = () => {
-          copyText(buildOnePagePitchCard(item), `已复制「${item.keyword}」一页立项汇报卡`);
+          copyText(buildOnePagePitchCard(item), `已复制「${item.zh_gloss || item.keyword}」一页立项汇报卡`);
         };
       }
+
+      panel.querySelectorAll(".cs-btn").forEach(btn => {
+        btn.onclick = () => {
+          state.selectedId = btn.dataset.sib;
+          renderMatrix();
+        };
+      });
+    }
+
+    function renderSignalCell(o) {
+      const lines = [];
+      if (o.trends_label_zh && !NOISE_TRENDS.has(o.trends_label_zh)) {
+        const isUp = o.trends_label_zh.includes("上升") || o.trends_label_zh.includes("飙升");
+        const isDown = o.trends_label_zh.includes("回落");
+        const cls = isUp ? "sig-up" : (isDown ? "sig-down" : "");
+        const icon = isUp ? "📈 " : (isDown ? "📉 " : "");
+        lines.push(`<div class="${cls}">${icon}${esc(o.trends_label_zh)}</div>`);
+      }
+      if (o.risk_tags && o.risk_tags.length) {
+        lines.push(`<div class="sig-risk">${esc(o.risk_tags[0])}</div>`);
+      }
+      if (!lines.length) {
+        return `<span class="sig-muted">—</span>`;
+      }
+      return lines.join("");
     }
 
     function renderMatrix() {
-      const list = getFilteredOpps();
-      document.getElementById("filterCountLabel").textContent = `当前命中 ${list.length} 个词群`;
+      const rows = buildDisplayRows();
+      const totalRaw = getBaseFilteredOpps().length;
+      const labelText = state.groupByKeyword && state.country === "ALL" && rows.length < totalRaw
+        ? `显示 ${rows.length} 个独立机会方向（聚合自 ${totalRaw} 条国别记录）`
+        : `当前命中 ${rows.length} 条记录`;
+      document.getElementById("filterCountLabel").textContent = labelText;
 
-      if (!list.length) {
+      if (!rows.length) {
         state.selectedId = null;
-      } else if (!list.some(o => o.id === state.selectedId)) {
-        state.selectedId = list[0].id;
+      } else if (!rows.some(r => r.primary.id === state.selectedId)) {
+        state.selectedId = rows[0].primary.id;
       }
 
-      renderQuadrant(list);
+      renderSpotlight();
+      renderQuadrant(rows);
 
       const tbody = document.getElementById("oppTableBody");
-      if (!list.length) {
-        tbody.innerHTML = `<tr><td colspan="7" class="empty-state">没有符合条件的关键词，点击「重置筛选」查看全部。</td></tr>`;
+      if (!rows.length) {
+        tbody.innerHTML = `<tr><td colspan="5" class="empty-state">当前筛选条件下暂无符合的词，可点击「重置」或切换至「全部含红灯」。</td></tr>`;
         renderInspector(null);
         return;
       }
 
-      tbody.innerHTML = list.map(o => {
+      tbody.innerHTML = rows.map(r => {
+        const o = r.primary;
         const selCls = o.id === state.selectedId ? "selected" : "";
-        const monCls = o.is_d7_friendly ? "go" : (o.monetization_fit_raw.includes("重订阅") ? "sub" : "brand");
-        const mW = Math.round((o.momentum_score / 100) * 100);
-        const eW = Math.round((o.entry_score / 100) * 100);
-        const tW = Math.round((o.trends_score / 100) * 100);
+        const mon = shortMonLabel(o);
+        const primaryTitle = o.zh_gloss || o.keyword;
+        const multiChip = r.countryCount > 1
+          ? `<span class="multi-chip">🌍 ${r.countryCount}国${r.countryCount <= 3 ? "：" + r.siblings.map(s => s.country_zh).join("·") : ""}</span>`
+          : "";
         return `
-          <tr class="opp-row ${selCls}" data-id="${o.id}">
-            <td><span class="badge ${o.verdict_key}">${esc(o.verdict_badge)}</span></td>
-            <td><span class="badge tier">${esc(o.ecpm_tier)} · ${esc(o.country_zh)}</span></td>
+          <tr class="opp-row v-${o.verdict_key} ${selCls}" data-id="${o.id}">
             <td>
-              <div class="kw-main">
-                <span>${esc(o.keyword)}</span>
-                ${o.cluster_size > 1 ? `<span class="cluster-chip">+${o.cluster_size - 1}词</span>` : ""}
-                ${o.is_new_in_suggest ? `<span class="badge go">🆕</span>` : ""}
-              </div>
-              <div class="kw-gloss">${esc(o.zh_gloss || "")}</div>
-            </td>
-            <td class="score-cell">
-              <div class="score-num">${o.total_score.toFixed(1)}</div>
-              <div class="mini-stack" title="热 ${o.momentum_score} / 入 ${o.entry_score} / 趋 ${o.trends_score}">
-                <span class="ms-m" style="width:${mW}%"></span>
-                <span class="ms-e" style="width:${eW}%"></span>
-                <span class="ms-t" style="width:${tW}%"></span>
+              <div class="score-box">
+                <span class="score-pill ${o.verdict_key}">${o.total_score.toFixed(1)}</span>
+                <div class="mini-stack" title="热 ${o.momentum_score} / 入 ${o.entry_score} / 趋 ${o.trends_score}">
+                  <span class="ms-m" style="width:${Math.round(o.momentum_score)}%"></span>
+                  <span class="ms-e" style="width:${Math.round(o.entry_score)}%"></span>
+                  <span class="ms-t" style="width:${Math.round(o.trends_score)}%"></span>
+                </div>
               </div>
             </td>
-            <td><span class="badge ${monCls}">${esc(o.monetization_fit_zh.split("（")[0])}</span></td>
-            <td class="mono" style="font-weight:700;color:${o.max_vel >= 1000 ? 'var(--go)' : 'var(--ink-2)'}">${esc(o.max_vel_zh)}</td>
-            <td style="font-size:12px;">
-              <div>${esc(o.trends_label_zh)}</div>
-              ${o.risk_tags.length ? `<div style="color:var(--stop);font-size:11px;margin-top:2px;">${esc(o.risk_tags[0])}</div>` : ""}
+            <td>
+              <div class="kw-primary">
+                <span>${esc(primaryTitle)}</span>
+                ${multiChip}
+                ${o.is_new_in_suggest ? `<span class="badge go" style="font-size:10px;padding:1px 5px;">🆕 新</span>` : ""}
+              </div>
+              <div class="kw-raw">
+                ${o.zh_gloss ? `<span>${esc(o.keyword)}</span>` : ""}
+                ${o.cluster_size > 1 ? `<span class="cluster-chip">+${o.cluster_size - 1}同义词</span>` : ""}
+              </div>
             </td>
+            <td>
+              <div class="mkt-main">${esc(o.country_zh)}</div>
+              <div class="mkt-sub">${esc(o.ecpm_tier)} · ${esc(o.region_zh)}</div>
+            </td>
+            <td>
+              <div class="vel-main ${o.max_vel >= 1000 ? 'fast' : ''}">
+                ${esc(o.max_vel_zh)} <span style="font-weight:500;color:var(--ink-3);font-size:11px;">· 活新包 ${o.active_new}</span>
+              </div>
+              <div class="mon-sub ${mon.cls}">${esc(mon.text)}</div>
+            </td>
+            <td class="signal-cell">${renderSignalCell(o)}</td>
           </tr>
         `;
       }).join("");
@@ -2064,8 +2483,8 @@ _HTML_TEMPLATE = r"""<!DOCTYPE html>
         };
       });
 
-      const current = list.find(o => o.id === state.selectedId) || list[0];
-      renderInspector(current);
+      const activeRow = rows.find(r => r.primary.id === state.selectedId) || rows[0];
+      renderInspector(activeRow);
     }
 
     function renderHorses() {
@@ -2095,26 +2514,24 @@ _HTML_TEMPLATE = r"""<!DOCTYPE html>
       }
       tbody.innerHTML = list.map(h => `
         <tr>
-          <td><span class="badge ${h.country_count >= 5 ? 'go' : 'warn'} mono">${h.country_count} 国</span></td>
+          <td><span class="badge ${h.country_count >= 10 ? 'go' : 'warn'} mono">${h.country_count} 国</span></td>
           <td>
             <a class="comp-title" href="${esc(h.play_url)}" target="_blank" rel="noopener">${esc(h.title)} ↗</a>
             <div class="comp-dev">${esc(h.developer)} · ${esc(h.app_id)}</div>
           </td>
           <td class="mono">${esc(h.installs_str)}</td>
           <td>${h.categories.map(c => `<span class="badge tier">${esc(c)}</span>`).join(" ")}</td>
-          <td>${h.placements.map(p => `<span class="place-pill">${esc(p.country_zh)} ${esc(p.collection)}#${p.rank}</span>`).join("")}</td>
+          <td>${h.placements.slice(0, 8).map(p => `<span class="place-pill">${esc(p.country_zh)} ${esc(p.collection)}#${p.rank}</span>`).join("")}${h.placements.length > 8 ? `<span class="place-pill">+${h.placements.length - 8}国</span>` : ""}</td>
         </tr>
       `).join("");
     }
 
     function renderWeekly() {
-      const cWrap = document.getElementById("weeklyCountryPills");
-      cWrap.innerHTML = `<span class="filter-title">国家筛选</span>
-        <button class="pill ${state.weeklyCountry === "ALL" ? "active" : ""}" data-wc="ALL">全部国家</button>` +
-        DATA.markets.map(m => `<button class="pill ${state.weeklyCountry === m.country ? "active" : ""}" data-wc="${m.country}">${esc(m.country_zh)}</button>`).join("");
-      cWrap.querySelectorAll("button").forEach(btn => {
-        btn.onclick = () => { state.weeklyCountry = btn.dataset.wc; renderWeekly(); };
-      });
+      const wSel = document.getElementById("weeklyCountrySelect");
+      wSel.innerHTML = `<option value="ALL">全部国家 (${DATA.markets.length}国)</option>` +
+        DATA.markets.map(m => `<option value="${m.country}" ${state.weeklyCountry === m.country ? "selected" : ""}>[${m.ecpm_tier}] ${esc(m.country_zh)}</option>`).join("");
+      wSel.onchange = () => { state.weeklyCountry = wSel.value; renderWeekly(); };
+
       document.getElementById("weeklyMultiDay").classList.toggle("toggle-on", state.weeklyMultiDay);
       document.getElementById("weeklyD7Only").classList.toggle("toggle-on", state.weeklyD7Only);
 
@@ -2130,7 +2547,7 @@ _HTML_TEMPLATE = r"""<!DOCTYPE html>
       document.getElementById("weeklyCountLabel").textContent = `共追踪 ${list.length} 个词（优先连续多天上榜）`;
       const tbody = document.getElementById("weeklyTableBody");
       if (!list.length) {
-        tbody.innerHTML = `<tr><td colspan="8" class="empty-state">暂无匹配的历史记录。</td></tr>`;
+        tbody.innerHTML = `<tr><td colspan="7" class="empty-state">暂无匹配的历史记录。</td></tr>`;
         return;
       }
 
@@ -2138,23 +2555,22 @@ _HTML_TEMPLATE = r"""<!DOCTYPE html>
         const pts = r.daily_points.map(p => ({ t: p.d, v: p.s }));
         let spark = `<span class="mono" style="font-size:11px;color:var(--ink-3)">单日 ${r.avg_score}</span>`;
         if (pts.length >= 2) {
-          const W = 110, H = 26, pad = 3;
+          const W = 110, H = 24, pad = 3;
           const coords = pts.map((p, idx) => {
             const x = pad + (idx / (pts.length - 1)) * (W - pad * 2);
             const y = H - pad - (Math.min(100, Math.max(0, p.v)) / 100) * (H - pad * 2);
             return `${x.toFixed(1)},${y.toFixed(1)}`;
           }).join(" ");
-          spark = `<svg viewBox="0 0 ${W} ${H}" style="width:110px;height:26px;display:block;"><polyline points="${coords}" fill="none" stroke="#0C7A5B" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
+          spark = `<svg viewBox="0 0 ${W} ${H}" style="width:110px;height:24px;display:block;"><polyline points="${coords}" fill="none" stroke="#0C7A5B" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
         }
         return `
           <tr>
-            <td><span class="badge ${r.verdict_key}">${esc(r.verdict_badge)}</span></td>
-            <td><span class="badge tier">${esc(r.ecpm_tier)} · ${esc(r.country_zh)}</span></td>
+            <td><span class="score-pill ${r.verdict_key}">${r.weekly_score.toFixed(1)}</span></td>
+            <td><div class="mkt-main">${esc(r.country_zh)}</div><div class="mkt-sub">${esc(r.ecpm_tier)}</div></td>
             <td>
-              <div class="kw-main">${esc(r.keyword)}</div>
-              <div class="kw-gloss">${esc(r.zh_gloss || "")}</div>
+              <div class="kw-primary">${esc(r.zh_gloss || r.keyword)}</div>
+              ${r.zh_gloss ? `<div class="kw-raw">${esc(r.keyword)}</div>` : ""}
             </td>
-            <td class="mono" style="font-weight:700;font-size:15px;">${r.weekly_score.toFixed(1)}</td>
             <td class="mono"><span class="badge ${r.days_seen >= 2 ? 'go' : 'brand'}">${r.days_seen}/${r.total_days} 天</span></td>
             <td>${spark}</td>
             <td class="mono">${r.avg_score} / ${r.max_score}</td>
@@ -2184,24 +2600,15 @@ _HTML_TEMPLATE = r"""<!DOCTYPE html>
     });
 
     document.getElementById("sortSelect").onchange = e => { state.sortBy = e.target.value; renderMatrix(); };
-    document.getElementById("togD7").onclick = () => { state.onlyD7 = !state.onlyD7; renderAll(); };
-    document.getElementById("togNoRisk").onclick = () => { state.hideRisk = !state.hideRisk; renderAll(); };
-    document.getElementById("togNew").onclick = () => { state.onlyNew = !state.onlyNew; renderAll(); };
-    document.getElementById("togBrand").onclick = () => { state.showBrand = !state.showBrand; renderAll(); };
-    document.getElementById("btnReset").onclick = () => {
-      state.region = "ALL"; state.tier = "ALL"; state.country = "ALL"; state.onlyD7 = false;
-      state.hideRisk = false; state.onlyNew = false; state.showBrand = false;
-      state.search = ""; document.getElementById("globalSearch").value = "";
-      renderAll();
-    };
+    document.getElementById("btnToggleSpotlight").onclick = () => { state.spotlightCollapsed = !state.spotlightCollapsed; renderSpotlight(); };
+    document.getElementById("btnToggleQuadrant").onclick = () => { state.quadrantCollapsed = !state.quadrantCollapsed; renderQuadrant(buildDisplayRows()); };
 
     document.getElementById("btnCopyBrief").onclick = () => {
-      const brief = buildMorningBrief(getFilteredOpps());
-      copyText(brief, "已复制当前筛选 Top 5 晨会汇报摘要");
+      copyText(buildMorningBrief(buildDisplayRows()), "已复制当前筛选 Top 5 晨会汇报摘要");
     };
 
     document.getElementById("btnExportCsv").onclick = () => {
-      exportFilteredCsv(getFilteredOpps());
+      exportFilteredCsv(getBaseFilteredOpps());
     };
 
     document.getElementById("globalSearch").addEventListener("input", e => {
@@ -2228,7 +2635,7 @@ _HTML_TEMPLATE = r"""<!DOCTYPE html>
     document.getElementById("weeklyMultiDay").onclick = () => { state.weeklyMultiDay = !state.weeklyMultiDay; renderWeekly(); };
     document.getElementById("weeklyD7Only").onclick = () => { state.weeklyD7Only = !state.weeklyD7Only; renderWeekly(); };
 
-    // Keyboard shortcuts: '/' focuses search, ArrowUp/ArrowDown navigate opportunity rows
+    // Keyboard shortcuts: '/' focuses search, ArrowUp/ArrowDown navigate table rows
     document.addEventListener("keydown", e => {
       if (e.key === "/" && document.activeElement.tagName !== "INPUT") {
         e.preventDefault();
@@ -2236,13 +2643,13 @@ _HTML_TEMPLATE = r"""<!DOCTYPE html>
         return;
       }
       if (state.tab === "matrix" && document.activeElement.tagName !== "INPUT" && (e.key === "ArrowDown" || e.key === "ArrowUp")) {
-        const list = getFilteredOpps();
-        if (!list.length) return;
-        const idx = list.findIndex(o => o.id === state.selectedId);
-        const nextIdx = e.key === "ArrowDown" ? Math.min(list.length - 1, idx + 1) : Math.max(0, idx - 1);
+        const rows = buildDisplayRows();
+        if (!rows.length) return;
+        const idx = rows.findIndex(r => r.primary.id === state.selectedId);
+        const nextIdx = e.key === "ArrowDown" ? Math.min(rows.length - 1, idx + 1) : Math.max(0, idx - 1);
         if (nextIdx !== idx) {
           e.preventDefault();
-          state.selectedId = list[nextIdx].id;
+          state.selectedId = rows[nextIdx].primary.id;
           renderMatrix();
         }
       }
